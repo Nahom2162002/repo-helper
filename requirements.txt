@@ -1,9 +1,6 @@
+# Runtime dependencies: the CLI agent (Stage 1) and the web app. Vercel installs these.
+# Keep in sync with [project] dependencies in pyproject.toml (a test checks this).
+# For semantic search, the MCP server, evals and tests, install requirements-dev.txt instead.
 anthropic>=2.25.0
 python-dotenv>=1.0
-# Stage 2: RAG
-chromadb>=1.5
-langchain-text-splitters>=1.0
-tokenizers<1.0  # tokenizers 1.0 removed enable_truncation(), which Chroma's default embedder calls
-# Stage 4: MCP server
-mcp>=2.4
-pytest>=8.0
+flask>=3.0

@@ -1,10 +1,19 @@
 [project]
 name = "repo-helper"
 version = "0.1.0"
-description = "A CLI agent that answers questions about a local codebase using Claude tool use, RAG and MCP."
+description = "An AI agent that answers questions about a codebase using Claude tool use, RAG and MCP."
 readme = "README.md"
 requires-python = ">=3.11"  # mcp and langchain-text-splitters need 3.11+
-# Dependencies live in requirements.txt (pip install -r requirements.txt).
+# Runtime dependencies (CLI + web app). Must match requirements.txt; Vercel may read either file.
+# Development extras (RAG, MCP, pytest) are in requirements-dev.txt.
+dependencies = [
+    "anthropic>=2.25.0",
+    "python-dotenv>=1.0",
+    "flask>=3.0",
+]
+
+[tool.vercel]
+entrypoint = "app:app"  # the Flask app object in app.py
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

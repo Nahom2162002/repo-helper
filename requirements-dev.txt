@@ -1,0 +1,12 @@
+# Everything for local development: pip install -r requirements-dev.txt
+# Kept out of requirements.txt because ChromaDB's dependencies alone push a Vercel
+# function past its 500 MB size limit, and the web app doesn't use them.
+-r requirements.txt
+# Stage 2: RAG
+chromadb>=1.5
+langchain-text-splitters>=1.0
+tokenizers<1.0  # tokenizers 1.0 removed enable_truncation(), which Chroma's default embedder calls
+# Stage 4: MCP server
+mcp>=2.4
+# Tests
+pytest>=8.0

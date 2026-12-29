@@ -1,6 +1,6 @@
 # repo-helper
 
-A command-line agent that answers questions about a local codebase. It uses the Anthropic Claude API with tool use, and the agent loop is written by hand, without an agent framework.
+An agent that answers questions about a codebase, from the command line or from a website that works on any public GitHub repo. It uses the Anthropic Claude API with tool use, and the agent loop is written by hand, without an agent framework.
 
 ```
 $ python main.py --repo ../some-project "Where is the database connection configured?"
@@ -18,8 +18,10 @@ The connection is created in app/db.py:12 ...
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
+
+`requirements.txt` holds only what the CLI and the website need (it is what Vercel installs). `requirements-dev.txt` adds semantic search, the MCP server and pytest.
 
 Credentials, either one:
 - Run `ant auth login` (browser sign-in to the Claude Console).
@@ -174,6 +176,38 @@ Open Settings → Developer → Edit Config. The config file is `%APPDATA%\Claud
 
 Restart Claude Desktop. The tools then appear under the tools (hammer) icon. To serve several repos, add one entry per repo, each with its own name.
 
+## Website
+
+`app.py` is a small Flask app: paste a public GitHub repo (`owner/repo` or its URL), ask a question, and watch the agent's tool calls stream in before the answer arrives. File citations link to GitHub at the exact commit that was read.
+
+```bash
+flask --app app run        # then open http://127.0.0.1:5000
+```
+
+How a request is handled:
+
+1. The question (500 characters max) and repo name are checked, then the daily quota.
+2. `github_repo.py` downloads the repo's tarball from `github.com/<owner>/<repo>/archive/HEAD.tar.gz` (no git and no GitHub API token needed). The commit SHA comes from the redirect URL. Extraction writes regular files only, refuses paths that escape the folder, and stops past 50 MB downloaded, 5,000 files or 250 MB extracted. Repos are cached in the temp folder for 15 minutes.
+3. The agent runs with `list_files`, `read_file` and `search_code`, capped at 12 API calls, and its progress streams to the browser as server-sent events.
+
+The website leaves out `semantic_search`: Chroma and its embedding model are too large for a serverless function, and indexing every repo on demand would be slow. The eval above shows the baseline tools still reach 100% on both repos.
+
+### Cost limits
+
+The site uses your API key, so `ratelimit.py` caps usage: 10 questions per visitor per day and 300 for the whole site. Visitors are counted by a salted hash of their IP address, never the IP itself. At about $0.002–0.005 per question with Haiku, the global cap keeps the worst case near $1.50 a day. Also set a monthly spend limit in the Anthropic Console as a backstop.
+
+Counts are kept in Upstash Redis when it is configured, and in memory for local runs. On Vercel, if Redis is missing or unreachable, the site refuses questions (503) rather than running without limits.
+
+### Deploy to Vercel
+
+1. In Vercel, **Add New → Project** and import this GitHub repo. Vercel detects Flask from `app.py` and installs `requirements.txt`. No build settings are needed.
+2. Under **Settings → Environment Variables**, add `ANTHROPIC_API_KEY`.
+3. Under **Storage**, add **Upstash for Redis** (from the Marketplace) and connect it to the project. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+4. Optional variables: `RATE_LIMIT_SALT` (any random string), `PER_IP_DAILY_LIMIT` and `GLOBAL_DAILY_LIMIT`.
+5. Redeploy so the variables take effect.
+
+`vercel.json` allows each request up to 120 seconds and leaves the tests and evals out of the bundle.
+
 ## Files
 
 | File | Purpose |
@@ -185,6 +219,10 @@ Restart Claude Desktop. The tools then appear under the tools (hammer) icon. To 
 | `indexer.py` | Chunking, building the Chroma index, and the `semantic_search` tool |
 | `agent.py` | The tool-use loop (`run_agent`) |
 | `main.py` | Command-line interface |
+| `app.py`, `templates/index.html` | The website: Flask routes, streaming, and the single-page UI |
+| `github_repo.py` | Parsing GitHub repo names, downloading and safely extracting tarballs, the repo cache |
+| `ratelimit.py` | Daily per-visitor and site-wide quotas (Upstash Redis or in memory) |
+| `vercel.json` | Vercel function settings |
 | `tests/` | pytest tests for the tools, plus loop tests that use a fake client |
 
 ## Safety and limits
@@ -204,7 +242,7 @@ Restart Claude Desktop. The tools then appear under the tools (hammer) icon. To 
 python -m pytest -q
 ```
 
-The tests need no API key: the agent loop is tested with a fake client. The only network access is the one-time download of the embedding model, the first time the indexer tests run. Test settings live in `pyproject.toml`.
+The tests need no API key and make no calls to GitHub or Redis: the agent loop and the website use a fake client, a fake GitHub and an in-memory limiter. The only network access is the one-time download of the embedding model, the first time the indexer tests run. Test settings live in `pyproject.toml`.
 
 One test checks the eval's line ranges against the real requests source. It is skipped until `evals/sample_repo/` exists, so run `python eval.py` once, or clone it as the CI workflow does.
 

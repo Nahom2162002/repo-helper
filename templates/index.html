@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>repo-helper: ask any GitHub repo</title>
+  <meta name="description" content="An AI agent that explores any public GitHub repo and answers questions with citations to the exact lines of code.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2310b981'/%3E%3Cpath d='M9 11l6 5-6 5M17 22h7' stroke='%23062b1f' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --surface: #121821;
+      --surface-2: #18202b;
+      --border: #243040;
+      --text: #e6edf3;
+      --muted: #8b98a9;
+      --accent: #10b981;
+      --accent-strong: #34d399;
+      --accent-ink: #062b1f;
+      --error-bg: #2a1215;
+      --error-border: #6b2a31;
+      --error-text: #fda4af;
+      --code-bg: #0e141c;
+      --shadow: 0 1px 0 rgba(255, 255, 255, 0.03), 0 8px 24px rgba(0, 0, 0, 0.35);
+      --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color-scheme: dark;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fa;
+        --surface: #ffffff;
+        --surface-2: #f2f5f8;
+        --border: #d8dee6;
+        --text: #1b2430;
+        --muted: #5b6878;
+        --accent: #059669;
+        --accent-strong: #047857;
+        --accent-ink: #ffffff;
+        --error-bg: #fff1f2;
+        --error-border: #fecdd3;
+        --error-text: #9f1239;
+        --code-bg: #f2f5f8;
+        --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.06);
+        color-scheme: light;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.6 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent-strong); }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+
+    header.top {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 18px 0;
+    }
+    .brand { font: 600 17px var(--mono); color: var(--text); text-decoration: none; }
+    .brand span { color: var(--accent); }
+    .top nav a { color: var(--muted); text-decoration: none; font-size: 14px; margin-left: 18px; }
+    .top nav a:hover { color: var(--text); }
+
+    .hero { padding: 36px 0 24px; }
+    .hero h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.02em; }
+    .hero p { color: var(--muted); margin: 0; max-width: 640px; font-size: 17px; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+    }
+    form.card { padding: 20px; }
+    label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+    .field { margin-bottom: 16px; }
+    input[type=text], textarea {
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font: 15px/1.5 var(--sans);
+    }
+    input[type=text] { font-family: var(--mono); font-size: 14px; }
+    textarea { resize: vertical; min-height: 84px; }
+    input:focus, textarea:focus, button:focus-visible, .chip:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent;
+    }
+    .hint { color: var(--muted); font-size: 13px; margin-top: 6px; display: flex; justify-content: space-between; gap: 12px; }
+
+    .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    button.primary {
+      background: var(--accent); color: var(--accent-ink);
+      border: 0; border-radius: 8px; padding: 11px 20px;
+      font: 600 15px var(--sans); cursor: pointer;
+    }
+    button.primary:hover { background: var(--accent-strong); }
+    button.primary:disabled { opacity: 0.55; cursor: progress; }
+    .quota { color: var(--muted); font-size: 13px; }
+
+    .examples { margin-top: 18px; border-top: 1px dashed var(--border); padding-top: 14px; }
+    .examples h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; text-transform: uppercase; letter-spacing: 0.06em; }
+    .chips { display: grid; gap: 8px; }
+    .chip {
+      text-align: left; cursor: pointer;
+      background: var(--surface-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 9px 12px; font: 14px/1.4 var(--sans);
+    }
+    .chip:hover { border-color: var(--accent); }
+    .chip code { font-family: var(--mono); color: var(--accent-strong); font-size: 13px; margin-right: 8px; }
+
+    .results { margin: 24px 0; display: grid; gap: 16px; }
+    .panel-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      font-size: 14px; font-weight: 600;
+    }
+    .status { color: var(--muted); font-weight: 400; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+    .spinner {
+      width: 12px; height: 12px; border-radius: 50%;
+      border: 2px solid var(--border); border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+    ol.log { list-style: none; margin: 0; padding: 8px 0; max-height: 320px; overflow-y: auto; }
+    ol.log li {
+      display: grid; grid-template-columns: 20px auto 1fr auto; align-items: baseline; gap: 8px;
+      padding: 5px 16px; font: 13px/1.5 var(--mono);
+    }
+    ol.log .n { color: var(--muted); text-align: right; }
+    ol.log .tool { color: var(--accent-strong); }
+    ol.log .args { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ol.log .size { color: var(--muted); }
+    ol.log li.err .tool, ol.log li.err .size { color: var(--error-text); }
+    .log-empty { color: var(--muted); font-size: 13px; padding: 12px 16px; margin: 0; }
+
+    .answer { padding: 4px 20px 16px; overflow-wrap: anywhere; }
+    .answer h3, .answer h4 { margin: 18px 0 6px; font-size: 16px; }
+    .answer p { margin: 10px 0; }
+    .answer ul, .answer ol { padding-left: 22px; margin: 8px 0; }
+    .answer li { margin: 4px 0; }
+    .answer code {
+      font: 13px var(--mono); background: var(--code-bg);
+      border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+    }
+    .answer pre {
+      background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px 14px; overflow-x: auto; font: 13px/1.5 var(--mono);
+    }
+    .answer pre code { background: none; border: 0; padding: 0; }
+    .answer a.cite { text-decoration: none; }
+    .answer a.cite code { color: var(--accent-strong); border-color: var(--accent); }
+    .answer a.cite:hover code { background: var(--accent); color: var(--accent-ink); }
+    .answer table { border-collapse: collapse; margin: 10px 0; font-size: 14px; display: block; overflow-x: auto; }
+    .answer th, .answer td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+    .stats {
+      border-top: 1px solid var(--border); padding: 10px 20px;
+      color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px 16px;
+    }
+    .error {
+      background: var(--error-bg); border: 1px solid var(--error-border); color: var(--error-text);
+      border-radius: 10px; padding: 12px 16px; font-size: 15px;
+    }
+
+    .how { padding: 20px 0 8px; }
+    .how h2 { font-size: 20px; margin: 0 0 14px; }
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .step { padding: 16px; }
+    .step b { display: block; margin-bottom: 4px; }
+    .step p { margin: 0; color: var(--muted); font-size: 14px; }
+    .step .k { font: 600 12px var(--mono); color: var(--accent); }
+    footer { color: var(--muted); font-size: 13px; padding: 28px 0 40px; }
+    [hidden] { display: none !important; }
+
+    @media (max-width: 640px) {
+      .steps { grid-template-columns: 1fr; }
+      ol.log li { grid-template-columns: auto 1fr; }
+      ol.log .n { display: none; }
+      ol.log .size { grid-column: 2; }
+      .top nav a { margin-left: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="/"><span>&gt;</span> repo-helper</a>
+      <nav>
+        <a href="#how">How it works</a>
+        <a href="https://github.com/Nahom2162002/repo-helper" target="_blank" rel="noopener">Source</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <h1>Ask any GitHub repo how it works.</h1>
+      <p>An AI agent explores the code with search and read tools, then answers with links to the exact lines it used.</p>
+    </section>
+
+    <form class="card" id="ask-form" novalidate>
+      <div class="field">
+        <label for="repo">Public GitHub repo</label>
+        <input type="text" id="repo" name="repo" placeholder="owner/repo or https://github.com/owner/repo"
+               autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      </div>
+      <div class="field">
+        <label for="question">Question</label>
+        <textarea id="question" name="question" maxlength="{{ max_chars }}" required
+                  placeholder="e.g. Where are user passwords hashed?"></textarea>
+        <div class="hint"><span>Ask about behaviour. Exact function names aren't needed.</span><span id="count">0 / {{ max_chars }}</span></div>
+      </div>
+      <div class="actions">
+        <button class="primary" type="submit" id="submit">Ask the repo</button>
+        <span class="quota" id="quota">{{ daily_limit }} free questions per day · repos up to 50 MB</span>
+      </div>
+
+      <div class="examples">
+        <h2>Try an example</h2>
+        <div class="chips">
+          {% for ex in examples %}
+          <button type="button" class="chip" data-repo="{{ ex.repo }}" data-question="{{ ex.question }}">
+            <code>{{ ex.repo }}</code>{{ ex.question }}
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+    </form>
+
+    <div class="results" id="results" hidden>
+      <div class="error" id="error" role="alert" hidden></div>
+
+      <section class="card" id="activity" aria-labelledby="activity-title">
+        <div class="panel-head">
+          <span id="activity-title">Agent activity</span>
+          <span class="status" aria-live="polite"><span class="spinner" id="spinner"></span><span id="status">Starting…</span></span>
+        </div>
+        <ol class="log" id="log"></ol>
+        <p class="log-empty" id="log-empty">Tool calls will appear here as the agent explores the code.</p>
+      </section>
+
+      <section class="card" id="answer-card" aria-labelledby="answer-title" hidden>
+        <div class="panel-head"><span id="answer-title">Answer</span></div>
+        <div class="answer" id="answer" aria-live="polite"></div>
+        <div class="stats" id="stats"></div>
+      </section>
+    </div>
+
+    <section class="how" id="how">
+      <h2>How it works</h2>
+      <div class="steps">
+        <div class="card step"><span class="k">01 · FETCH</span><b>Download the repo</b><p>The default branch is downloaded from GitHub and pinned to its commit, so every citation links to the code that was read.</p></div>
+        <div class="card step"><span class="k">02 · EXPLORE</span><b>Agent tool-use loop</b><p>Claude lists files, searches code and reads line ranges, in a hand-written loop with sandboxed, read-only tools.</p></div>
+        <div class="card step"><span class="k">03 · ANSWER</span><b>Cite the exact lines</b><p>The answer cites <code>file:line</code> locations. In an evaluation on pip and requests it found the right lines for every question.</p></div>
+      </div>
+    </section>
+
+    <footer>
+      Built by Nahom Ashagrea with the Claude API ·
+      <a href="https://github.com/Nahom2162002/repo-helper#evaluation" target="_blank" rel="noopener">Evaluation results</a> ·
+      Your question and the code the agent reads are sent to Anthropic to generate the answer. Questions aren't saved; daily limits use a salted hash of your IP address.
+    </footer>
+  </div>
+
+  <script>
+  (() => {
+    const $ = (id) => document.getElementById(id);
+    const form = $("ask-form"), repoIn = $("repo"), qIn = $("question"), submit = $("submit");
+    const results = $("results"), errorBox = $("error"), log = $("log"), logEmpty = $("log-empty");
+    const statusEl = $("status"), spinner = $("spinner"), answerCard = $("answer-card");
+    const answerEl = $("answer"), statsEl = $("stats"), quotaEl = $("quota"), countEl = $("count");
+    const maxChars = Number(qIn.getAttribute("maxlength"));
+    let repoInfo = { slug: "", sha: "" };
+
+    const updateCount = () => { countEl.textContent = `${qIn.value.length} / ${maxChars}`; };
+    qIn.addEventListener("input", updateCount);
+
+    document.querySelectorAll(".chip").forEach((chip) => chip.addEventListener("click", () => {
+      repoIn.value = chip.dataset.repo;
+      qIn.value = chip.dataset.question;
+      updateCount();
+      qIn.focus();
+    }));
+
+    // ---------- rendering helpers (all model output is escaped before formatting) ----------
+    const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const CITE = /^((?:[\w.-]+\/)*[\w.-]+\.[A-Za-z0-9]+)(?::(\d+)(?:\s*[-–]\s*L?(\d+))?)?$/;
+    const CITE_IN_TEXT = /(^|[\s(])((?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]+):(\d+)(?:[-–](\d+))?/g;
+
+    function blobUrl(path, a, b) {
+      if (!repoInfo.slug || !repoInfo.sha) return null;
+      const anchor = a ? `#L${a}${b ? `-L${b}` : ""}` : "";
+      return `https://github.com/${repoInfo.slug}/blob/${repoInfo.sha}/${path.replace(/^\.?\//, "")}${anchor}`;
+    }
+    function link(url, inner) {
+      return `<a class="cite" href="${esc(url)}" target="_blank" rel="noopener">${inner}</a>`;
+    }
+    function inline(text) {
+      return text.split(/(`[^`\n]+`)/).map((part) => {
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+          const inner = part.slice(1, -1).trim();
+          const m = inner.match(CITE);
+          const url = m && (m[2] || inner.includes("/")) ? blobUrl(m[1], m[2], m[3]) : null;
+          return url ? link(url, `<code>${esc(inner)}</code>`) : `<code>${esc(inner)}</code>`;
+        }
+        let html = esc(part).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+        return html.replace(CITE_IN_TEXT, (all, pre, path, a, b) => {
+          const url = blobUrl(path, a, b);
+          return url ? `${pre}${link(url, `<code>${path}:${a}${b ? "-" + b : ""}</code>`)}` : all;
+        });
+      }).join("");
+    }
+    function renderMarkdown(md) {
+      const lines = md.replace(/\r/g, "").split("\n");
+      let html = "", para = [], list = null, i = 0;
+      const flushPara = () => { if (para.length) { html += `<p>${inline(para.join(" "))}</p>`; para = []; } };
+      const flushList = () => { if (list) { html += `</${list}>`; list = null; } };
+      while (i < lines.length) {
+        const line = lines[i];
+        if (/^\s*```/.test(line)) {
+          flushPara(); flushList();
+          const code = [];
+          i++;
+          while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
+          html += `<pre><code>${esc(code.join("\n"))}</code></pre>`;
+          i++;
+          continue;
+        }
+        if (/^\s*\|.*\|\s*$/.test(line)) {
+          flushPara(); flushList();
+          const rows = [];
+          while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+          const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+          const body = rows.filter((r) => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
+          html += "<table>" + body.map((r, n) => `<tr>${cells(r).map((c) => n === 0 ? `<th>${inline(c)}</th>` : `<td>${inline(c)}</td>`).join("")}</tr>`).join("") + "</table>";
+          continue;
+        }
+        const h = line.match(/^(#{1,6})\s+(.*)$/);
+        const ul = line.match(/^\s*[-*]\s+(.*)$/);
+        const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+        if (h) { flushPara(); flushList(); html += `<${h[1].length <= 2 ? "h3" : "h4"}>${inline(h[2])}</${h[1].length <= 2 ? "h3" : "h4"}>`; }
+        else if (ul || ol) {
+          flushPara();
+          const kind = ul ? "ul" : "ol";
+          if (list !== kind) { flushList(); html += `<${kind}>`; list = kind; }
+          html += `<li>${inline((ul || ol)[1])}</li>`;
+        }
+        else if (!line.trim()) { flushPara(); flushList(); }
+        else { flushList(); para.push(line.trim()); }
+        i++;
+      }
+      flushPara(); flushList();
+      return html;
+    }
+
+    const fmtSize = (n) => n >= 1000 ? `${(n / 1000).toFixed(1)}k chars` : `${n} chars`;
+    function fmtArgs(args) {
+      return Object.entries(args).map(([k, v]) => `${k}=${typeof v === "string" ? JSON.stringify(v) : v}`).join(", ");
+    }
+
+    // ---------- UI state ----------
+    let timer = null, started = 0;
+    function setStatus(text, busy) {
+      statusEl.textContent = text;
+      spinner.hidden = !busy;
+    }
+    function startTimer(label) {
+      started = performance.now();
+      clearInterval(timer);
+      timer = setInterval(() => setStatus(`${label} · ${((performance.now() - started) / 1000).toFixed(0)}s`, true), 1000);
+    }
+    function finish(text) {
+      clearInterval(timer);
+      setStatus(text, false);
+      submit.disabled = false;
+      submit.textContent = "Ask the repo";
+    }
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.hidden = false;
+      finish("Stopped");
+    }
+    function reset() {
+      results.hidden = false;
+      errorBox.hidden = true;
+      answerCard.hidden = true;
+      log.innerHTML = "";
+      logEmpty.hidden = false;
+      answerEl.innerHTML = "";
+      statsEl.innerHTML = "";
+      repoInfo = { slug: "", sha: "" };
+    }
+
+    function handle(event, data) {
+      if (event === "status" && data.stage === "downloading") {
+        startTimer(`Downloading ${data.repo}`);
+        if (typeof data.remaining === "number") {
+          quotaEl.textContent = `${data.remaining} question${data.remaining === 1 ? "" : "s"} left today`;
+        }
+      } else if (event === "status" && data.stage === "ready") {
+        repoInfo = { slug: data.repo, sha: data.sha };
+        startTimer(`Exploring ${data.files.toLocaleString()} files at ${data.sha.slice(0, 7)}`);
+      } else if (event === "tool") {
+        logEmpty.hidden = true;
+        const li = document.createElement("li");
+        if (data.is_error) li.className = "err";
+        li.innerHTML = `<span class="n">${log.children.length + 1}</span><span class="tool"></span><span class="args"></span><span class="size"></span>`;
+        li.querySelector(".tool").textContent = data.name;
+        li.querySelector(".args").textContent = fmtArgs(data.args);
+        li.querySelector(".args").title = fmtArgs(data.args);
+        li.querySelector(".size").textContent = data.is_error ? "error" : fmtSize(data.chars);
+        log.appendChild(li);
+        log.scrollTop = log.scrollHeight;
+      } else if (event === "answer") {
+        answerCard.hidden = false;
+        answerEl.innerHTML = renderMarkdown(data.text || "(no answer)");
+        const commit = repoInfo.sha
+          ? `<a href="https://github.com/${esc(repoInfo.slug)}/tree/${esc(repoInfo.sha)}" target="_blank" rel="noopener">${esc(repoInfo.slug)}@${esc(repoInfo.sha.slice(0, 7))}</a>`
+          : "";
+        statsEl.innerHTML = [
+          `${data.tool_calls} tool calls`, `${data.api_calls} model calls`, `${data.seconds}s`, commit,
+        ].filter(Boolean).map((s) => `<span>${s}</span>`).join("");
+        finish(`Done in ${data.seconds}s`);
+        answerCard.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (event === "error") {
+        showError(data.message);
+      }
+    }
+
+    async function readStream(res) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "", gotFinal = false;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut;
+        while ((cut = buffer.indexOf("\n\n")) >= 0) {
+          const block = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          let event = "message", data = "";
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event: ")) event = line.slice(7);
+            else if (line.startsWith("data: ")) data += line.slice(6);
+          }
+          if (!data) continue;  // keep-alive comment
+          if (event === "answer" || event === "error") gotFinal = true;
+          handle(event, JSON.parse(data));
+        }
+      }
+      if (!gotFinal) showError("The connection closed before the answer arrived. Please try again.");
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const repo = repoIn.value.trim(), question = qIn.value.trim();
+      if (!repo) { repoIn.focus(); return; }
+      if (!question) { qIn.focus(); return; }
+      reset();
+      submit.disabled = true;
+      submit.textContent = "Working…";
+      setStatus("Starting…", true);
+      try {
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repo, question }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          showError(body.error || `Request failed (${res.status}).`);
+          return;
+        }
+        await readStream(res);
+      } catch (err) {
+        showError("Network error. Check your connection and try again.");
+      }
+    });
+  })();
+  </script>
+</body>
+</html>
