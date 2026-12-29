@@ -65,6 +65,27 @@ Why the main metric works at line level: before `read_file` accepted line ranges
 
 Results are saved to `evals/results/<timestamp>.json`.
 
+### Results
+
+Run with `claude-haiku-5-5`, 15 questions × 2 configs × 2 repeats.
+
+| | Before fixes¹ | After fixes: baseline | After fixes: semantic |
+|---|---|---|---|
+| Read answer accuracy | 85% | **100%** | **100%** |
+| Avg tool calls | 10.2 / 9.4 | 7.9 | 7.4 |
+| Avg API calls | 5.9 | 4.6 | 4.2 |
+| Avg input tokens per question | ~81k / 89k, none cached | ~23k, 99.9% cached | ~22k, 99.9% cached |
+| Avg cost per question | ~$0.009 | $0.0018 | $0.0018 |
+| Avg seconds | 12.0 / 11.8 | 8.7 | 8.1 |
+| Used `semantic_search` | – / 73% | – | 40% |
+
+¹ Before `read_file` took line ranges and before prompt caching. That run covered 13 of the 15 questions (API credit ran out) and was rescored at line level afterwards. Where two values appear, they are baseline / semantic.
+
+What the results show:
+- **Line ranges fixed accuracy.** `env-proxies` and `error-status` went from failing every run to passing every run.
+- **Cost per question fell about 80%.** Reading only the relevant lines cut the context to about a quarter. Prompt caching then bills nearly all of the remaining input at a tenth of the normal input price.
+- **Semantic search makes no measurable difference on this repo.** Both configs reach 100% and differ by less than half a tool call. requests has about 18 well-named source files, so `search_code` followed by `read_file` at the matching line is enough. Measuring what RAG adds needs a larger repo with less obvious file names.
+
 ## MCP server
 
 `mcp_server.py` makes the same four tools available to any MCP client, such as Claude Code or Claude Desktop, so that client's own model can explore your repo. The server never calls the Claude API, so it needs no API key. It uses the stdio transport: the client starts it as a subprocess and they talk over stdin/stdout.
