@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 from mcp.types import ToolAnnotations
 
 import tools
@@ -34,6 +35,13 @@ READ_ONLY = ToolAnnotations(
 )
 
 
+def checked(output: str) -> str:
+    """Turn our ToolError strings into MCP errors, so the client sees isError=true."""
+    if isinstance(output, tools.ToolError):
+        raise MCPToolError(str(output))
+    return output
+
+
 def create_server(repo: Path) -> MCPServer:
     """Build an MCP server whose tools are bound to `repo`."""
     root = repo.resolve()
@@ -45,24 +53,28 @@ def create_server(repo: Path) -> MCPServer:
     @server.tool(annotations=READ_ONLY)
     def list_files(subdir: str = ".") -> str:
         """Recursively list files in the repository or one of its subdirectories."""
-        return tools.list_files(root, subdir)
+        return checked(tools.list_files(root, subdir))
 
     @server.tool(annotations=READ_ONLY)
-    def read_file(path: str) -> str:
-        """Read a text file (path relative to the repo root). Output is truncated at ~20k characters."""
-        return tools.read_file(root, path)
+    def read_file(path: str, start_line: int | None = None, end_line: int | None = None) -> str:
+        """Read a text file (path relative to the repo root) with numbered lines.
+
+        The first output line says which lines are shown, e.g. '[app.py: lines 1-400 of 900]'.
+        Output is capped at ~20k characters; pass start_line/end_line to read other parts.
+        """
+        return checked(tools.read_file(root, path, start_line, end_line))
 
     @server.tool(annotations=READ_ONLY)
     def search_code(query: str) -> str:
         """Case-insensitive literal substring search. Returns up to 50 'path:line: text' matches."""
-        return tools.search_code(root, query)
+        return checked(tools.search_code(root, query))
 
     @server.tool(annotations=READ_ONLY)
     def semantic_search(query: str, k: int = DEFAULT_K) -> str:
         """Search code by meaning. Returns file paths, line ranges and snippets for the k best chunks."""
         from indexer import semantic_search as search  # lazy: chromadb is slow to import
 
-        return search(root, query, k)
+        return checked(search(root, query, k))
 
     return server
 

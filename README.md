@@ -53,12 +53,15 @@ python eval.py                         # 15 questions x {baseline, semantic}
 python eval.py --repeats 2 --limit 5   # options: --config, --model, --workers
 ```
 
-`evals/questions.json` holds 15 questions about [psf/requests](https://github.com/psf/requests) at tag `v2.32.3`. Each question lists the file or files that contain the answer. They are worded the way a newcomer would ask, without exact function names. On first run, `eval.py` clones the repo into `evals/sample_repo/` and builds its index. It then runs each question twice: once with the Stage 1 tools (`baseline`), and once with `semantic_search` added (`semantic`).
+`evals/questions.json` holds 15 questions about [psf/requests](https://github.com/psf/requests) at tag `v2.32.3`. Each question lists the code that answers it: the file, the symbol, and its exact line range at that tag. A test checks that every range still starts at its symbol's definition. They are worded the way a newcomer would ask, without exact function names. On first run, `eval.py` clones the repo into `evals/sample_repo/` and builds its index. It then runs each question twice: once with the Stage 1 tools (`baseline`), and once with `semantic_search` added (`semantic`).
 
-Metrics:
-- **Retrieval accuracy**: an expected file was opened with `read_file`, or showed up in a `search_code` or `semantic_search` result. `list_files` doesn't count, since it lists every path.
-- **Opened accuracy**: the stricter version, where the agent actually opened an expected file.
-- **Averages**: tool calls, API calls, tokens and seconds per question, plus the share of runs that used `semantic_search`.
+Metrics, from strictest to loosest:
+- **Read answer accuracy** (the main metric): a `read_file` call actually showed lines overlapping the answer's line range. The eval knows which lines were shown from the `[path: lines A-B of N]` header that `read_file` prints.
+- **Opened accuracy**: the agent opened an expected file, but possibly not the part with the answer.
+- **Retrieval accuracy**: an expected file was opened, or showed up in a `search_code` or `semantic_search` result. `list_files` doesn't count, since it lists every path.
+- **Averages**: tool calls, API calls, uncached input tokens, cache reads and writes, output tokens, estimated cost and seconds per question, plus the share of runs that used `semantic_search`.
+
+Why the main metric works at line level: before `read_file` accepted line ranges, it showed only the first ~600 lines of a long file. The old file-level metric scored 100% while the agent couldn't see the answer to 2 of the 13 questions measured (`env-proxies`, `error-status`). Scored at line level, that run gets 85%.
 
 Results are saved to `evals/results/<timestamp>.json`.
 
@@ -115,7 +118,9 @@ Restart Claude Desktop. The tools then appear under the tools (hammer) icon. To 
 - Paths are resolved and checked against the repo root. Inputs such as `../`, absolute paths and symlinks that leave the repo are refused.
 - The tools never look inside `.git`, `.venv`, `node_modules` and similar folders. Binary files are skipped (a NUL byte in the first 8 KB marks a file as binary).
 - Files that may hold secrets (`.env`, `*.pem`, `id_rsa`, `*secret*` and similar) are never listed, read, searched or indexed, so keys can't end up in a prompt or in the index. `.env.example` stays visible.
-- Output caps: about 20k characters per file, 50 search matches and 500 listed files.
+- Output caps: about 20k characters per `read_file` call, 50 search matches and 500 listed files. `read_file` numbers its lines and accepts `start_line` / `end_line`, so any part of a long file can be read. When output is cut off, it says which `start_line` to request next.
+- Tool errors are returned as `ToolError`, a `str` subclass. The agent loop sets the API's `is_error` flag, and the MCP server sets `isError`, from the type instead of guessing from the text.
+- The agent loop uses prompt caching. Each API call resends the whole conversation, and the repeated part is billed at the cheaper cache-read rate.
 - Tools return errors as strings, so the model can read the problem and try again.
 - The agent stops after `MAX_ITERATIONS` (15) API calls.
 

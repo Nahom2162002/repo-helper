@@ -4,7 +4,9 @@ Every tool:
 - takes the repo root as its first argument,
 - refuses paths that escape the root,
 - returns a string (errors included) instead of raising, so the model can
-  read the error and try something else.
+  read the error and try something else. Errors are returned as ToolError, a
+  str subclass, so callers can tell a failure apart from file content that
+  merely starts with the word "Error".
 """
 
 from __future__ import annotations
@@ -28,6 +30,14 @@ from config import (
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+class ToolError(str):
+    """A tool result that is an error message. Behaves exactly like a str."""
+
+
+def error(message: str) -> ToolError:
+    return ToolError(f"Error: {message}")
+
 
 def resolve_in_repo(root: Path, rel_path: str) -> Path | None:
     """Resolve rel_path against root; return None if it escapes the root."""
@@ -78,9 +88,9 @@ def list_files(root: Path, subdir: str = ".") -> str:
     """List files (recursively) under subdir, relative to the repo root."""
     target = resolve_in_repo(root, subdir)
     if target is None:
-        return f"Error: path '{subdir}' is outside the repository."
+        return error(f"path '{subdir}' is outside the repository.")
     if not target.is_dir():
-        return f"Error: '{subdir}' is not a directory."
+        return error(f"'{subdir}' is not a directory.")
 
     lines: list[str] = []
     for path in iter_repo_files(target):
@@ -91,34 +101,82 @@ def list_files(root: Path, subdir: str = ".") -> str:
     return "\n".join(lines) if lines else "(no files)"
 
 
-def read_file(root: Path, path: str) -> str:
-    """Return the text of a file, truncated to MAX_FILE_CHARS."""
+def read_file(root: Path, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
+    """Return numbered lines from a file, optionally a line range.
+
+    Output starts with a header '[path: lines A-B of N]' and is capped at about
+    MAX_FILE_CHARS; when capped, a footer says which start_line to request next.
+    """
+    target = _readable_file(root, path)
+    if isinstance(target, ToolError):
+        return target
+    try:
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as e:
+        return error(f"could not read '{path}': {e}")
+
+    name = rel(root, target)
+    total = len(lines)
+    if total == 0:
+        return f"[{name}: empty file]"
+
+    start = 1 if start_line is None else int(start_line)
+    end = total if end_line is None else min(int(end_line), total)
+    if start < 1:
+        return error("start_line must be 1 or greater.")
+    if start > total:
+        return error(f"start_line {start} is past the end of '{name}' ({total} lines).")
+    if end < start:
+        return error("end_line must be greater than or equal to start_line.")
+
+    shown, last = _numbered_lines(lines, start, end)
+    out = f"[{name}: lines {start}-{last} of {total}]\n" + "\n".join(shown)
+    if last < end:
+        out += (
+            f"\n[truncated at ~{MAX_FILE_CHARS} characters. "
+            f"Call read_file with start_line={last + 1} to continue.]"
+        )
+    return out
+
+
+def _readable_file(root: Path, path: str) -> Path | ToolError:
+    """Resolve path and apply every safety check; return the Path or an error."""
     target = resolve_in_repo(root, path)
     if target is None:
-        return f"Error: path '{path}' is outside the repository."
+        return error(f"path '{path}' is outside the repository.")
     if not target.is_file():
-        return f"Error: file '{path}' not found."
+        return error(f"file '{path}' not found.")
     if any(part in SKIP_DIRS for part in target.relative_to(root.resolve()).parts):
-        return f"Error: '{path}' is in a skipped directory."
+        return error(f"'{path}' is in a skipped directory.")
     if is_secret_file(target.name):
-        return f"Error: '{path}' may contain secrets and cannot be read."
+        return error(f"'{path}' may contain secrets and cannot be read.")
     if is_binary(target):
-        return f"Error: '{path}' looks like a binary file."
+        return error(f"'{path}' looks like a binary file.")
+    return target
 
-    try:
-        text = target.read_text(encoding="utf-8", errors="replace")
-    except OSError as e:
-        return f"Error reading '{path}': {e}"
 
-    if len(text) > MAX_FILE_CHARS:
-        return text[:MAX_FILE_CHARS] + f"\n\n... (truncated; file is {len(text)} chars)"
-    return text
+def _numbered_lines(lines: list[str], start: int, end: int) -> tuple[list[str], int]:
+    """Format lines start..end as '  NNN  text' until the character budget runs out.
+
+    Returns the formatted lines and the number of the last line included.
+    """
+    shown: list[str] = []
+    used = 0
+    last = start - 1
+    for n in range(start, end + 1):
+        line = f"{n:>5}  {lines[n - 1]}"
+        if shown and used + len(line) + 1 > MAX_FILE_CHARS:
+            break
+        shown.append(line[:MAX_FILE_CHARS])  # a single huge line (minified JS) still fits
+        used += len(line) + 1
+        last = n
+    return shown, last
 
 
 def search_code(root: Path, query: str) -> str:
     """Case-insensitive substring search. Returns 'path:line: text' matches."""
     if not query.strip():
-        return "Error: query must not be empty."
+        return error("query must not be empty.")
 
     needle = query.lower()
     matches: list[str] = []
@@ -177,13 +235,17 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "read_file",
         "description": (
-            "Read a text file from the repository. Output is truncated at about "
-            f"{MAX_FILE_CHARS} characters."
+            "Read a text file from the repository. Lines are numbered, and the first line of the "
+            "output says which lines are shown, e.g. '[app.py: lines 1-400 of 900]'. Output is "
+            f"capped at about {MAX_FILE_CHARS} characters; for long files, pass start_line/end_line "
+            "to read the part you need (search results give you line numbers to aim for)."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "File path relative to the repo root."}
+                "path": {"type": "string", "description": "File path relative to the repo root."},
+                "start_line": {"type": "integer", "description": "First line to show (1-based). Default 1."},
+                "end_line": {"type": "integer", "description": "Last line to show (inclusive). Default: end of file."},
             },
             "required": ["path"],
             "additionalProperties": False,
@@ -249,10 +311,10 @@ def run_tool(root: Path, name: str, args: dict[str, Any]) -> str:
     """Run a tool by name. Never raises: unknown tools and bad args become error strings."""
     func = _DISPATCH.get(name)
     if func is None:
-        return f"Error: unknown tool '{name}'."
+        return error(f"unknown tool '{name}'.")
     try:
         return func(root, **args)
-    except TypeError as e:  # wrong/missing arguments from the model
-        return f"Error: bad arguments for {name}: {e}"
+    except (TypeError, ValueError) as e:  # wrong/missing/mistyped arguments from the model
+        return error(f"bad arguments for {name}: {e}")
     except Exception as e:  # last-resort guard so one bad call can't crash the loop
-        return f"Error running {name}: {type(e).__name__}: {e}"
+        return error(f"{name} failed: {type(e).__name__}: {e}")

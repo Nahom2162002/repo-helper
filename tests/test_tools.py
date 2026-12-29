@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 import tools
-from tools import list_files, read_file, run_tool, search_code
+from tools import ToolError, list_files, read_file, run_tool, search_code
 
 
 @pytest.fixture
@@ -51,7 +51,53 @@ def test_list_files_caps_entries(repo: Path, monkeypatch: pytest.MonkeyPatch) ->
 # --- read_file --------------------------------------------------------------
 
 def test_read_file(repo: Path) -> None:
-    assert "def hello" in read_file(repo, "src/app.py")
+    out = read_file(repo, "src/app.py")
+    assert out.splitlines()[0] == "[src/app.py: lines 1-2 of 2]"
+    assert "    1  def hello():" in out
+    assert not isinstance(out, ToolError)
+
+
+def test_read_file_line_range(repo: Path) -> None:
+    (repo / "long.py").write_text("".join(f"x{i} = {i}\n" for i in range(1, 101)))
+    out = read_file(repo, "long.py", start_line=40, end_line=42).splitlines()
+    assert out == ["[long.py: lines 40-42 of 100]", "   40  x40 = 40", "   41  x41 = 41", "   42  x42 = 42"]
+
+
+def test_read_file_end_line_past_eof_is_clamped(repo: Path) -> None:
+    assert read_file(repo, "src/app.py", start_line=2, end_line=999).startswith("[src/app.py: lines 2-2 of 2]")
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "msg"),
+    [(0, None, "1 or greater"), (99, None, "past the end"), (2, 1, "greater than or equal")],
+)
+def test_read_file_bad_range(repo: Path, start: int, end: int | None, msg: str) -> None:
+    out = read_file(repo, "src/app.py", start_line=start, end_line=end)
+    assert isinstance(out, ToolError) and msg in out
+
+
+def test_read_file_truncation_says_how_to_continue(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo / "long.py").write_text("".join(f"x{i} = {i}\n" for i in range(1, 101)))
+    monkeypatch.setattr(tools, "MAX_FILE_CHARS", 100)
+    out = read_file(repo, "long.py")
+    header = out.splitlines()[0]
+    assert header.startswith("[long.py: lines 1-") and header.endswith(" of 100]")
+    last_shown = int(header.split("-")[1].split(" ")[0])
+    assert f"start_line={last_shown + 1}" in out.splitlines()[-1]
+    # Following the instruction reaches the rest of the file.
+    assert read_file(repo, "long.py", start_line=last_shown + 1).startswith(f"[long.py: lines {last_shown + 1}-")
+
+
+def test_read_file_content_starting_with_error_is_not_an_error(repo: Path) -> None:
+    (repo / "errors.txt").write_text("Error: this is just file content\n")
+    out = read_file(repo, "errors.txt")
+    assert not isinstance(out, ToolError)
+    assert "Error: this is just file content" in out
+
+
+def test_read_file_empty(repo: Path) -> None:
+    (repo / "empty.py").write_text("")
+    assert read_file(repo, "empty.py") == "[empty.py: empty file]"
 
 
 @pytest.mark.parametrize("bad", ["../outside.txt", "../../etc/passwd", "src/../../x"])
@@ -75,13 +121,6 @@ def test_read_file_binary(repo: Path) -> None:
 
 def test_read_file_skipped_dir(repo: Path) -> None:
     assert read_file(repo, ".git/hidden.py").startswith("Error")
-
-
-def test_read_file_truncates(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tools, "MAX_FILE_CHARS", 10)
-    out = read_file(repo, "src/app.py")
-    assert out.startswith("def hello(")
-    assert "truncated" in out
 
 
 # --- search_code ------------------------------------------------------------
@@ -141,11 +180,26 @@ def test_is_not_secret_file(name: str) -> None:
 # --- run_tool ---------------------------------------------------------------
 
 def test_run_tool_unknown(repo: Path) -> None:
-    assert run_tool(repo, "rm_rf", {}).startswith("Error: unknown tool")
+    out = run_tool(repo, "rm_rf", {})
+    assert isinstance(out, ToolError) and out.startswith("Error: unknown tool")
 
 
 def test_run_tool_bad_args(repo: Path) -> None:
-    assert run_tool(repo, "read_file", {"wrong": "x"}).startswith("Error: bad arguments")
+    out = run_tool(repo, "read_file", {"wrong": "x"})
+    assert isinstance(out, ToolError) and out.startswith("Error: bad arguments")
+
+
+def test_run_tool_non_numeric_line(repo: Path) -> None:
+    out = run_tool(repo, "read_file", {"path": "src/app.py", "start_line": "ten"})
+    assert isinstance(out, ToolError) and "bad arguments" in out
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [("list_files", {"subdir": ".."}), ("read_file", {"path": "nope.py"}), ("search_code", {"query": ""})],
+)
+def test_every_tool_failure_is_a_tool_error(repo: Path, name: str, args: dict[str, str]) -> None:
+    assert isinstance(run_tool(repo, name, args), ToolError)
 
 
 def test_run_tool_dispatches(repo: Path) -> None:

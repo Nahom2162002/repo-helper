@@ -4,82 +4,125 @@
     "ref": "v2.32.3",
     "path": "evals/sample_repo"
   },
-  "scoring": "A question is a hit if ANY file in expected_files was retrieved. Paths are relative to the repo root.",
+  "scoring": "Each question lists the code that answers it (file, symbol, inclusive line range at the pinned ref). File-level metrics count a hit if ANY expected file was retrieved/opened; 'read answer' counts a hit if a read_file call actually showed lines overlapping ANY expected range.",
   "questions": [
     {
       "id": "retries",
       "question": "How can I make requests automatically retry failed connections, and where is the default retry behaviour set?",
-      "expected_files": ["src/requests/adapters.py"]
+      "expected": [
+        {"file": "src/requests/adapters.py", "symbol": "DEFAULT_RETRIES", "lines": [73, 73]},
+        {"file": "src/requests/adapters.py", "symbol": "HTTPAdapter.__init__", "lines": [202, 222]}
+      ]
     },
     {
       "id": "redirect-auth",
       "question": "When a request is redirected to a different host, how does the library avoid leaking my credentials to the new host?",
-      "expected_files": ["src/requests/sessions.py"]
+      "expected": [
+        {"file": "src/requests/sessions.py", "symbol": "SessionRedirectMixin.should_strip_auth", "lines": [127, 157]},
+        {"file": "src/requests/sessions.py", "symbol": "SessionRedirectMixin.rebuild_auth", "lines": [282, 300]}
+      ]
     },
     {
       "id": "digest-auth",
       "question": "How is the challenge-response style of HTTP authentication (with nonces and hashing) implemented?",
-      "expected_files": ["src/requests/auth.py"]
+      "expected": [
+        {"file": "src/requests/auth.py", "symbol": "HTTPDigestAuth", "lines": [107, 314]}
+      ]
     },
     {
       "id": "header-case",
       "question": "Why can I look up response headers regardless of upper or lower case? What data structure makes that work?",
-      "expected_files": ["src/requests/structures.py"]
+      "expected": [
+        {"file": "src/requests/structures.py", "symbol": "CaseInsensitiveDict", "lines": [13, 80]}
+      ]
     },
     {
       "id": "encoding-guess",
       "question": "If a server doesn't say what character set the body uses, how does the library figure out how to decode the text?",
-      "expected_files": ["src/requests/models.py", "src/requests/utils.py"]
+      "expected": [
+        {"file": "src/requests/models.py", "symbol": "Response.apparent_encoding", "lines": [789, 797]},
+        {"file": "src/requests/models.py", "symbol": "Response.text", "lines": [909, 945]},
+        {"file": "src/requests/utils.py", "symbol": "get_encoding_from_headers", "lines": [539, 561]}
+      ]
     },
     {
       "id": "env-proxies",
       "question": "How are proxy settings picked up from the environment, and how are hosts excluded from proxying?",
-      "expected_files": ["src/requests/utils.py"]
+      "expected": [
+        {"file": "src/requests/utils.py", "symbol": "should_bypass_proxies", "lines": [765, 823]},
+        {"file": "src/requests/utils.py", "symbol": "get_environ_proxies", "lines": [826, 835]}
+      ]
     },
     {
       "id": "netrc",
       "question": "Where does the library load saved login credentials from the user's home directory?",
-      "expected_files": ["src/requests/utils.py"]
+      "expected": [
+        {"file": "src/requests/utils.py", "symbol": "get_netrc_auth", "lines": [204, 258]}
+      ]
     },
     {
       "id": "error-status",
       "question": "What happens when I ask a response to fail loudly on a 404 or 500 status code?",
-      "expected_files": ["src/requests/models.py"]
+      "expected": [
+        {"file": "src/requests/models.py", "symbol": "Response.raise_for_status", "lines": [997, 1024]}
+      ]
     },
     {
       "id": "top-level-get",
       "question": "What does calling the module-level get() function actually do under the hood? Does it reuse connections?",
-      "expected_files": ["src/requests/api.py"]
+      "expected": [
+        {"file": "src/requests/api.py", "symbol": "request", "lines": [14, 59]},
+        {"file": "src/requests/api.py", "symbol": "get", "lines": [62, 73]}
+      ]
     },
     {
       "id": "cookie-persistence",
       "question": "How are cookies sent by a server remembered and sent back on later requests made through the same session?",
-      "expected_files": ["src/requests/cookies.py", "src/requests/sessions.py"]
+      "expected": [
+        {"file": "src/requests/cookies.py", "symbol": "extract_cookies_to_jar", "lines": [124, 137]},
+        {"file": "src/requests/cookies.py", "symbol": "merge_cookies", "lines": [542, 561]},
+        {"file": "src/requests/sessions.py", "symbol": "Session.prepare_request", "lines": [457, 498]},
+        {"file": "src/requests/sessions.py", "symbol": "Session.send", "lines": [673, 748]}
+      ]
     },
     {
       "id": "multipart",
       "question": "How are files encoded when I upload them as part of a form submission?",
-      "expected_files": ["src/requests/models.py"]
+      "expected": [
+        {"file": "src/requests/models.py", "symbol": "RequestEncodingMixin._encode_files", "lines": [136, 203]}
+      ]
     },
     {
       "id": "status-names",
       "question": "Where do friendly names like 'not_found' or 'teapot' for HTTP status numbers come from?",
-      "expected_files": ["src/requests/status_codes.py"]
+      "expected": [
+        {"file": "src/requests/status_codes.py", "symbol": "_codes", "lines": [23, 104]}
+      ]
     },
     {
       "id": "hooks",
       "question": "How can I register a callback that runs every time a response comes back, and how are those callbacks invoked?",
-      "expected_files": ["src/requests/hooks.py", "src/requests/sessions.py"]
+      "expected": [
+        {"file": "src/requests/hooks.py", "symbol": "dispatch_hook", "lines": [22, 33]},
+        {"file": "src/requests/sessions.py", "symbol": "Session.send", "lines": [673, 748]}
+      ]
     },
     {
       "id": "ca-bundle",
       "question": "Which trusted certificate authorities are used to verify HTTPS servers by default, and where is that decided?",
-      "expected_files": ["src/requests/certs.py", "src/requests/adapters.py", "src/requests/utils.py"]
+      "expected": [
+        {"file": "src/requests/certs.py", "symbol": "where", "lines": [14, 14]},
+        {"file": "src/requests/utils.py", "symbol": "DEFAULT_CA_BUNDLE_PATH", "lines": [63, 63]},
+        {"file": "src/requests/adapters.py", "symbol": "HTTPAdapter.cert_verify", "lines": [304, 357]}
+      ]
     },
     {
       "id": "unicode-hostname",
       "question": "How are URLs with non-English characters in the domain name converted before the request is sent?",
-      "expected_files": ["src/requests/models.py"]
+      "expected": [
+        {"file": "src/requests/models.py", "symbol": "PreparedRequest._get_idna_encoded_host", "lines": [399, 407]},
+        {"file": "src/requests/models.py", "symbol": "PreparedRequest.prepare_url", "lines": [409, 481]}
+      ]
     }
   ]
 }

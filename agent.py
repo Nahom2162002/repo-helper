@@ -9,13 +9,14 @@ from typing import Any, Callable
 import anthropic
 
 from config import MAX_ITERATIONS, MAX_TOKENS, MODEL
-from tools import TOOL_SCHEMAS, run_tool
+from tools import TOOL_SCHEMAS, ToolError, run_tool
 
 SYSTEM_PROMPT = """You are repo-helper, an assistant that answers questions about a local codebase.
 Use the tools to look at the actual code before answering; do not guess about code you have not read.
-Prefer search_code to locate things, then read_file to confirm. When you answer, cite the
-relevant file paths (and line numbers when you have them). If the code doesn't answer the
-question, say so."""
+Prefer search_code to locate things, then read_file to confirm. read_file numbers every line and
+says which lines it showed; for long files, read the range around the line numbers that search
+results gave you instead of the whole file. When you answer, cite file paths with line numbers
+(e.g. src/app.py:42). If the code doesn't answer the question, say so."""
 
 
 @dataclass
@@ -23,6 +24,7 @@ class ToolCall:
     name: str
     args: dict[str, Any]
     result: str = field(repr=False)
+    is_error: bool = False
 
     @property
     def result_chars(self) -> int:
@@ -35,8 +37,18 @@ class AgentResult:
     tool_calls: list[ToolCall] = field(default_factory=list)
     iterations: int = 0
     stop_reason: str | None = None
+    # Token usage summed over every API call. input_tokens counts only uncached input;
+    # cached input is split into cache writes and (much cheaper) cache reads.
     input_tokens: int = 0
+    cache_creation_tokens: int = 0
+    cache_read_tokens: int = 0
     output_tokens: int = 0
+
+    def add_usage(self, usage: Any) -> None:
+        self.input_tokens += usage.input_tokens
+        self.output_tokens += usage.output_tokens
+        self.cache_creation_tokens += getattr(usage, "cache_creation_input_tokens", None) or 0
+        self.cache_read_tokens += getattr(usage, "cache_read_input_tokens", None) or 0
 
 
 def run_agent(
@@ -63,12 +75,14 @@ def run_agent(
             system=SYSTEM_PROMPT,
             tools=tools,
             messages=messages,
+            # Automatic prompt caching: the API caches everything up to the last block, so
+            # the next iteration (same prefix + new tool results) re-reads the history from
+            # cache at a fraction of the normal input price instead of reprocessing it.
+            cache_control={"type": "ephemeral"},
         )
         result.stop_reason = response.stop_reason
-        usage = getattr(response, "usage", None)
-        if usage is not None:
-            result.input_tokens += usage.input_tokens
-            result.output_tokens += usage.output_tokens
+        if getattr(response, "usage", None) is not None:
+            result.add_usage(response.usage)
 
         # Always keep the full assistant turn (text + tool_use blocks) in history.
         messages.append({"role": "assistant", "content": response.content})
@@ -99,7 +113,8 @@ def _execute_tool_calls(
         if block.type != "tool_use":
             continue
         output = run_tool(repo, block.name, dict(block.input))
-        call = ToolCall(name=block.name, args=dict(block.input), result=output)
+        is_error = isinstance(output, ToolError)
+        call = ToolCall(name=block.name, args=dict(block.input), result=str(output), is_error=is_error)
         result.tool_calls.append(call)
         if on_tool_call:
             on_tool_call(call)
@@ -107,8 +122,8 @@ def _execute_tool_calls(
             {
                 "type": "tool_result",
                 "tool_use_id": block.id,  # must match the tool_use block
-                "content": output,
-                "is_error": output.startswith("Error"),
+                "content": str(output),
+                "is_error": is_error,
             }
         )
     return tool_results

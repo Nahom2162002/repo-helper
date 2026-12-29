@@ -1,10 +1,15 @@
 """Stage 3: retrieval evaluation.
 
-For each question in evals/questions.json, run the agent and check whether its tool
-calls retrieved any of the expected files. Runs two configurations side by side:
+For each question in evals/questions.json, run the agent and check what its tool calls
+actually found. Runs two configurations side by side:
 
   baseline  - list_files, read_file, search_code
   semantic  - the same plus semantic_search
+
+Three hit levels per question, from loosest to strictest:
+  retrieved    an expected file was opened, or appeared in a search result
+  opened       an expected file was opened with read_file (any part of it)
+  read answer  a read_file call showed lines overlapping the code that answers the question
 
 Usage:
   python eval.py                      # both configs, all questions
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -27,10 +33,10 @@ from typing import Any
 
 import anthropic
 
-from agent import ToolCall, run_agent
+from agent import AgentResult, ToolCall, run_agent
 from config import MODEL
 from main import load_env
-from tools import ALL_TOOL_SCHEMAS, BASE_TOOL_SCHEMAS, rel, resolve_in_repo
+from tools import ALL_TOOL_SCHEMAS, BASE_TOOL_SCHEMAS
 
 PROJECT_DIR = Path(__file__).resolve().parent
 QUESTIONS_FILE = PROJECT_DIR / "evals" / "questions.json"
@@ -45,20 +51,40 @@ CONFIGS: dict[str, list[dict[str, Any]]] = {
 # list_files is excluded: it prints every path, so it would make everything a hit.
 SEARCH_TOOLS = frozenset({"search_code", "semantic_search"})
 
+# read_file's first output line, e.g. "[src/app.py: lines 1-400 of 900]".
+READ_HEADER = re.compile(r"^\[(?P<path>.+?): lines (?P<start>\d+)-(?P<end>\d+) of \d+\]")
+
+# Approximate USD per million tokens: (input, output, cache-read multiplier).
+# Cache writes (5-minute TTL) cost 1.25x input. Update from the pricing page as needed.
+PRICES: dict[str, tuple[float, float, float]] = {
+    "claude-haiku-5-5": (0.10, 0.50, 0.10),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.05),
+    "claude-opus-5-5": (4.00, 20.00, 0.05),
+}
+
+
+@dataclass
+class Score:
+    retrieved: bool
+    opened: bool
+    read_answer: bool
+
 
 @dataclass
 class RunResult:
     question_id: str
     config: str
-    retrieved: bool  # an expected file was opened or returned by a search tool
-    opened: bool  # an expected file was opened with read_file
-    tool_calls: int
-    api_calls: int
-    input_tokens: int
-    output_tokens: int
-    seconds: float
+    score: Score | None
+    tool_calls: int = 0
+    api_calls: int = 0
+    input_tokens: int = 0
+    cache_creation_tokens: int = 0
+    cache_read_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None
+    seconds: float = 0.0
     tools_used: list[str] = field(default_factory=list)
-    files_opened: list[str] = field(default_factory=list)
+    lines_read: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
     error: str | None = None
 
 
@@ -66,39 +92,54 @@ class RunResult:
 # Scoring (pure functions, unit-tested)
 # ---------------------------------------------------------------------------
 
-def normalize_path(repo: Path, path: str) -> str | None:
-    """Turn whatever path the model passed ('./a/b.py', 'a\\b.py', absolute) into 'a/b.py'."""
-    resolved = resolve_in_repo(repo, path)
-    return rel(repo, resolved) if resolved is not None else None
-
-
-def files_opened(repo: Path, calls: list[ToolCall]) -> list[str]:
-    opened: list[str] = []
+def ranges_read(calls: list[ToolCall]) -> dict[str, list[tuple[int, int]]]:
+    """Map each file to the line ranges read_file actually showed (from its output header)."""
+    ranges: dict[str, list[tuple[int, int]]] = {}
     for c in calls:
-        if c.name == "read_file" and not c.result.startswith("Error"):
-            p = normalize_path(repo, str(c.args.get("path", "")))
-            if p and p not in opened:
-                opened.append(p)
-    return opened
+        if c.name != "read_file" or c.is_error:
+            continue
+        m = READ_HEADER.match(c.result)
+        if m:
+            ranges.setdefault(m["path"], []).append((int(m["start"]), int(m["end"])))
+    return ranges
 
 
-def files_surfaced(calls: list[ToolCall], candidates: list[str]) -> set[str]:
+def overlaps(a: tuple[int, int], b: tuple[int, int] | list[int]) -> bool:
+    return a[0] <= b[1] and b[0] <= a[1]
+
+
+def files_surfaced(calls: list[ToolCall], candidates: set[str]) -> set[str]:
     """Which candidate paths appeared in the output of a search tool."""
     return {
         path
         for c in calls
-        if c.name in SEARCH_TOOLS
+        if c.name in SEARCH_TOOLS and not c.is_error
         for path in candidates
         if path in c.result
     }
 
 
-def score(repo: Path, calls: list[ToolCall], expected: list[str]) -> tuple[bool, bool]:
-    """Return (retrieved, opened) for one run."""
-    opened = set(files_opened(repo, calls))
-    opened_hit = bool(opened & set(expected))
-    retrieved_hit = opened_hit or bool(files_surfaced(calls, expected))
-    return retrieved_hit, opened_hit
+def score(calls: list[ToolCall], expected: list[dict[str, Any]]) -> Score:
+    files = {e["file"] for e in expected}
+    read = ranges_read(calls)
+    opened = bool(files & read.keys())
+    read_answer = any(
+        overlaps(r, e["lines"]) for e in expected for r in read.get(e["file"], [])
+    )
+    retrieved = opened or bool(files_surfaced(calls, files))
+    return Score(retrieved=retrieved, opened=opened, read_answer=read_answer)
+
+
+def estimate_cost(model: str, res: AgentResult) -> float | None:
+    if model not in PRICES:
+        return None
+    price_in, price_out, read_mult = PRICES[model]
+    return (
+        res.input_tokens * price_in
+        + res.cache_creation_tokens * price_in * 1.25
+        + res.cache_read_tokens * price_in * read_mult
+        + res.output_tokens * price_out
+    ) / 1_000_000
 
 
 # ---------------------------------------------------------------------------
@@ -110,21 +151,22 @@ def run_one(repo: Path, q: dict[str, Any], config: str, model: str, client: anth
     try:
         res = run_agent(q["question"], repo, model=model, tools=CONFIGS[config], client=client)
     except anthropic.APIError as e:
-        return RunResult(q["id"], config, False, False, 0, 0, 0, 0, time.perf_counter() - start, error=str(e))
+        return RunResult(q["id"], config, None, seconds=time.perf_counter() - start, error=str(e))
 
-    retrieved, opened = score(repo, res.tool_calls, q["expected_files"])
     return RunResult(
         question_id=q["id"],
         config=config,
-        retrieved=retrieved,
-        opened=opened,
+        score=score(res.tool_calls, q["expected"]),
         tool_calls=len(res.tool_calls),
         api_calls=res.iterations,
         input_tokens=res.input_tokens,
+        cache_creation_tokens=res.cache_creation_tokens,
+        cache_read_tokens=res.cache_read_tokens,
         output_tokens=res.output_tokens,
+        cost_usd=estimate_cost(model, res),
         seconds=time.perf_counter() - start,
         tools_used=[c.name for c in res.tool_calls],
-        files_opened=files_opened(repo, res.tool_calls),
+        lines_read=ranges_read(res.tool_calls),
     )
 
 
@@ -154,55 +196,76 @@ def ensure_index(repo: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def summarize(results: list[RunResult], config: str) -> dict[str, float]:
-    runs = [r for r in results if r.config == config and r.error is None]
+    mine = [r for r in results if r.config == config]
+    runs = [r for r in mine if r.score is not None]
     n = len(runs) or 1
+
+    def avg(attr: str) -> float:
+        return sum(getattr(r, attr) for r in runs) / n
+
+    costs = [r.cost_usd for r in runs if r.cost_usd is not None]
     return {
         "runs": len(runs),
-        "errors": sum(1 for r in results if r.config == config and r.error),
-        "retrieval_accuracy": sum(r.retrieved for r in runs) / n,
-        "opened_accuracy": sum(r.opened for r in runs) / n,
-        "avg_tool_calls": sum(r.tool_calls for r in runs) / n,
-        "avg_api_calls": sum(r.api_calls for r in runs) / n,
-        "avg_input_tokens": sum(r.input_tokens for r in runs) / n,
-        "avg_output_tokens": sum(r.output_tokens for r in runs) / n,
-        "avg_seconds": sum(r.seconds for r in runs) / n,
+        "errors": len(mine) - len(runs),
+        "read_answer_accuracy": sum(r.score.read_answer for r in runs) / n,
+        "opened_accuracy": sum(r.score.opened for r in runs) / n,
+        "retrieval_accuracy": sum(r.score.retrieved for r in runs) / n,
+        "avg_tool_calls": avg("tool_calls"),
+        "avg_api_calls": avg("api_calls"),
+        "avg_input_tokens": avg("input_tokens"),
+        "avg_cache_read_tokens": avg("cache_read_tokens"),
+        "avg_cache_creation_tokens": avg("cache_creation_tokens"),
+        "avg_output_tokens": avg("output_tokens"),
+        "avg_cost_usd": sum(costs) / len(costs) if costs else float("nan"),
+        "total_cost_usd": sum(costs),
+        "avg_seconds": avg("seconds"),
         "semantic_search_share": sum("semantic_search" in r.tools_used for r in runs) / n,
     }
 
 
+def cell(r: RunResult) -> str:
+    if r.score is None:
+        return "ERR"
+    s = r.score
+    return f"{'R' if s.retrieved else '-'}{'O' if s.opened else '-'}{'A' if s.read_answer else '-'} {r.tool_calls:>2}"
+
+
 def print_per_question(results: list[RunResult], questions: list[dict[str, Any]], configs: list[str]) -> None:
-    print("\nPer question  (R = retrieved, O = opened, number = tool calls)\n")
-    print(f"{'question':<20}" + "".join(f"{c:>16}" for c in configs))
+    print("\nPer question  (R = retrieved, O = opened, A = read answer lines, number = tool calls)\n")
+    print(f"{'question':<20}" + "".join(f"{c:>18}" for c in configs))
     for q in questions:
         row = f"{q['id']:<20}"
         for c in configs:
             runs = [r for r in results if r.question_id == q["id"] and r.config == c]
-            cells = [("ERR" if r.error else f"{'R' if r.retrieved else '-'}{'O' if r.opened else '-'} {r.tool_calls:>2}") for r in runs]
-            row += f"{' | '.join(cells):>16}"
+            row += f"{' | '.join(cell(r) for r in runs):>18}"
         print(row)
 
 
 def print_summary(summaries: dict[str, dict[str, float]]) -> None:
     configs = list(summaries)
     rows = [
-        ("Retrieval accuracy", "retrieval_accuracy", "{:.0%}"),
+        ("Read answer accuracy", "read_answer_accuracy", "{:.0%}"),
         ("Opened accuracy", "opened_accuracy", "{:.0%}"),
+        ("Retrieval accuracy", "retrieval_accuracy", "{:.0%}"),
         ("Avg tool calls", "avg_tool_calls", "{:.1f}"),
         ("Avg API calls", "avg_api_calls", "{:.1f}"),
-        ("Avg input tokens", "avg_input_tokens", "{:,.0f}"),
+        ("Avg uncached input", "avg_input_tokens", "{:,.0f}"),
+        ("Avg cache reads", "avg_cache_read_tokens", "{:,.0f}"),
+        ("Avg cache writes", "avg_cache_creation_tokens", "{:,.0f}"),
         ("Avg output tokens", "avg_output_tokens", "{:,.0f}"),
+        ("Avg est. cost (USD)", "avg_cost_usd", "${:.4f}"),
         ("Avg seconds", "avg_seconds", "{:.1f}"),
         ("Used semantic_search", "semantic_search_share", "{:.0%}"),
-        ("Runs (errors)", None, None),
     ]
     print("\nSummary\n")
     print(f"{'':<22}" + "".join(f"{c:>12}" for c in configs))
     for label, key, fmt in rows:
-        if key is None:
-            vals = [f"{summaries[c]['runs']:.0f} ({summaries[c]['errors']:.0f})" for c in configs]
-        else:
-            vals = [fmt.format(summaries[c][key]) for c in configs]
-        print(f"{label:<22}" + "".join(f"{v:>12}" for v in vals))
+        print(f"{label:<22}" + "".join(f"{fmt.format(summaries[c][key]):>12}" for c in configs))
+    print(f"{'Runs (errors)':<22}" + "".join(
+        f"{summaries[c]['runs']:.0f} ({summaries[c]['errors']:.0f})".rjust(12) for c in configs
+    ))
+    total = sum(s["total_cost_usd"] for s in summaries.values())
+    print(f"\nEstimated total cost: ${total:.3f}")
 
 
 def save(results: list[RunResult], summaries: dict[str, dict[str, float]], model: str) -> Path:

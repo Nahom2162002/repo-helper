@@ -26,7 +26,7 @@ from config import (
     MAX_SEARCH_FILE_BYTES,
     MAX_SNIPPET_CHARS,
 )
-from tools import is_binary, iter_repo_files, rel
+from tools import error, is_binary, iter_repo_files, rel
 
 if TYPE_CHECKING:
     from chromadb.api import ClientAPI
@@ -198,12 +198,12 @@ def index_repo(repo: Path, persist_dir: Path = CHROMA_DIR) -> tuple[int, int]:
 def semantic_search(root: Path, query: str, k: int = DEFAULT_K) -> str:
     """Tool entry point: top-k chunks by meaning. Returns a string, never raises."""
     if not query.strip():
-        return "Error: query must not be empty."
+        return error("query must not be empty.")
     k = max(1, min(int(k), MAX_K))
 
     col = get_collection(root, CHROMA_DIR) if CHROMA_DIR.exists() else None
     if col is None or col.count() == 0:
-        return "Error: this repository has not been indexed. Run: python main.py --repo <path> --index"
+        return error("this repository has not been indexed. Run: python main.py --repo <path> --index")
 
     res = col.query(query_texts=[query], n_results=min(k, col.count()))
     return format_results(res["metadatas"][0], res["documents"][0], res["distances"][0])

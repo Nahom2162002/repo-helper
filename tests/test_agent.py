@@ -60,8 +60,39 @@ def test_loop_marks_tool_errors(tmp_path: Path) -> None:
         SimpleNamespace(stop_reason="tool_use", content=[tool_use("t1", "read_file", path="../etc")]),
         SimpleNamespace(stop_reason="end_turn", content=[text("done")]),
     ])
-    run_agent("q", tmp_path, client=client)  # type: ignore[arg-type]
+    result = run_agent("q", tmp_path, client=client)  # type: ignore[arg-type]
     assert client.requests[1]["messages"][-1]["content"][0]["is_error"] is True
+    assert result.tool_calls[0].is_error is True
+
+
+def test_file_content_starting_with_error_is_not_flagged(tmp_path: Path) -> None:
+    (tmp_path / "log.txt").write_text("Error: disk full\n")
+    client = FakeClient([
+        SimpleNamespace(stop_reason="tool_use", content=[tool_use("t1", "read_file", path="log.txt")]),
+        SimpleNamespace(stop_reason="end_turn", content=[text("done")]),
+    ])
+    result = run_agent("q", tmp_path, client=client)  # type: ignore[arg-type]
+    assert client.requests[1]["messages"][-1]["content"][0]["is_error"] is False
+    assert result.tool_calls[0].is_error is False
+
+
+def test_requests_use_prompt_caching_and_usage_is_summed(tmp_path: Path) -> None:
+    def usage(inp: int, write: int, read: int, out: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            input_tokens=inp, cache_creation_input_tokens=write, cache_read_input_tokens=read, output_tokens=out
+        )
+
+    client = FakeClient([
+        SimpleNamespace(stop_reason="tool_use", content=[tool_use("t1", "list_files", subdir=".")],
+                        usage=usage(100, 1000, 0, 20)),
+        SimpleNamespace(stop_reason="end_turn", content=[text("done")], usage=usage(50, 200, 1000, 10)),
+    ])
+    result = run_agent("q", tmp_path, client=client)  # type: ignore[arg-type]
+
+    assert all(r["cache_control"] == {"type": "ephemeral"} for r in client.requests)
+    assert (result.input_tokens, result.cache_creation_tokens, result.cache_read_tokens, result.output_tokens) == (
+        150, 1200, 1000, 30,
+    )
 
 
 def test_loop_respects_max_iterations(tmp_path: Path) -> None:
