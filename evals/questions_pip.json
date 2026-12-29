@@ -1,0 +1,340 @@
+{
+  "repo": {
+    "url": "https://github.com/pypa/pip.git",
+    "ref": "26.2.2",
+    "path": "evals/sample_repo_pip"
+  },
+  "scoring": "Same as questions.json. Line ranges were generated from the pinned source with Python's ast module.",
+  "questions": [
+    {
+      "id": "wheel-compat",
+      "question": "How does pip decide whether a downloaded wheel will work on my Python version and operating system?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/models/wheel.py",
+          "symbol": "Wheel.supported",
+          "lines": [
+            75,
+            80
+          ]
+        },
+        {
+          "file": "src/pip/_internal/models/wheel.py",
+          "symbol": "Wheel.support_index_min",
+          "lines": [
+            36,
+            52
+          ]
+        },
+        {
+          "file": "src/pip/_internal/utils/compatibility_tags.py",
+          "symbol": "get_supported",
+          "lines": [
+            148,
+            201
+          ]
+        }
+      ]
+    },
+    {
+      "id": "best-candidate",
+      "question": "When several versions and file types of a package are available, how does pip rank them and pick the one to install?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/index/package_finder.py",
+          "symbol": "CandidateEvaluator._sort_key",
+          "lines": [
+            516,
+            579
+          ]
+        },
+        {
+          "file": "src/pip/_internal/index/package_finder.py",
+          "symbol": "CandidateEvaluator.sort_best_candidate",
+          "lines": [
+            581,
+            592
+          ]
+        },
+        {
+          "file": "src/pip/_internal/index/package_finder.py",
+          "symbol": "CandidateEvaluator.compute_best_candidate",
+          "lines": [
+            594,
+            609
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hash-check",
+      "question": "How does pip verify that a downloaded file matches the hash pinned in my requirements file?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/utils/hashes.py",
+          "symbol": "Hashes.check_against_chunks",
+          "lines": [
+            69,
+            90
+          ]
+        },
+        {
+          "file": "src/pip/_internal/utils/hashes.py",
+          "symbol": "Hashes.check_against_file",
+          "lines": [
+            95,
+            101
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config-files",
+      "question": "Which configuration files does pip read, where are they on disk, and in what order do they override each other?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/configuration.py",
+          "symbol": "get_configuration_files",
+          "lines": [
+            69,
+            85
+          ]
+        },
+        {
+          "file": "src/pip/_internal/configuration.py",
+          "symbol": "Configuration.iter_config_files",
+          "lines": [
+            339,
+            369
+          ]
+        },
+        {
+          "file": "src/pip/_internal/configuration.py",
+          "symbol": "Configuration._load_config_files",
+          "lines": [
+            254,
+            275
+          ]
+        }
+      ]
+    },
+    {
+      "id": "index-credentials",
+      "question": "When a private package index asks for a password, how does pip find credentials without prompting me every time?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/network/auth.py",
+          "symbol": "MultiDomainBasicAuth._get_new_credentials",
+          "lines": [
+            355,
+            410
+          ]
+        },
+        {
+          "file": "src/pip/_internal/network/auth.py",
+          "symbol": "MultiDomainBasicAuth._get_keyring_auth",
+          "lines": [
+            279,
+            303
+          ]
+        }
+      ]
+    },
+    {
+      "id": "upgrade-notice",
+      "question": "How does pip decide whether to tell me a newer version of pip is available, and how does it avoid checking on every run?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/self_outdated_check.py",
+          "symbol": "SelfCheckState",
+          "lines": [
+            53,
+            129
+          ]
+        },
+        {
+          "file": "src/pip/_internal/self_outdated_check.py",
+          "symbol": "pip_self_version_check_fetch",
+          "lines": [
+            206,
+            240
+          ]
+        }
+      ]
+    },
+    {
+      "id": "uninstall-rollback",
+      "question": "When uninstalling a package, how does pip move files out of the way so the removal can be undone if something fails?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/req/req_uninstall.py",
+          "symbol": "StashedUninstallPathSet",
+          "lines": [
+            198,
+            300
+          ]
+        },
+        {
+          "file": "src/pip/_internal/req/req_uninstall.py",
+          "symbol": "UninstallPathSet.rollback",
+          "lines": [
+            414,
+            425
+          ]
+        },
+        {
+          "file": "src/pip/_internal/req/req_uninstall.py",
+          "symbol": "compress_for_rename",
+          "lines": [
+            115,
+            146
+          ]
+        }
+      ]
+    },
+    {
+      "id": "name-normalization",
+      "question": "Why are 'Foo_Bar', 'foo.bar' and 'foo-bar' treated as the same project name? Where is that rule implemented?",
+      "expected": [
+        {
+          "file": "src/pip/_vendor/packaging/utils.py",
+          "symbol": "canonicalize_name",
+          "lines": [
+            66,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "build-isolation",
+      "question": "Before building a package from source, how does pip set up a separate environment containing just its build dependencies?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/build_env/base.py",
+          "symbol": "BuildEnvironment",
+          "lines": [
+            52,
+            103
+          ]
+        },
+        {
+          "file": "src/pip/_internal/build_env/installer.py",
+          "symbol": "SubprocessBuildEnvironmentInstaller",
+          "lines": [
+            37,
+            152
+          ]
+        }
+      ]
+    },
+    {
+      "id": "http-cache",
+      "question": "How does pip cache HTTP responses from the package index on disk between runs?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/network/cache.py",
+          "symbol": "SafeFileCache",
+          "lines": [
+            39,
+            128
+          ]
+        }
+      ]
+    },
+    {
+      "id": "requirements-parsing",
+      "question": "How are lines in a requirements file parsed, including nested -r includes and options such as --index-url?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/req/req_file.py",
+          "symbol": "parse_requirements",
+          "lines": [
+            136,
+            160
+          ]
+        },
+        {
+          "file": "src/pip/_internal/req/req_file.py",
+          "symbol": "RequirementsFileParser",
+          "lines": [
+            333,
+            423
+          ]
+        },
+        {
+          "file": "src/pip/_internal/req/req_file.py",
+          "symbol": "break_args_options",
+          "lines": [
+            451,
+            465
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dependency-conflict",
+      "question": "When two packages need incompatible versions of the same dependency, where is the error message shown to the user put together?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/resolution/resolvelib/factory.py",
+          "symbol": "Factory.get_installation_error",
+          "lines": [
+            785,
+            901
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wheel-install",
+      "question": "When installing a wheel, how are its files copied into site-packages and how are command-line entry points created?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/operations/install/wheel.py",
+          "symbol": "_install_wheel",
+          "lines": [
+            435,
+            729
+          ]
+        },
+        {
+          "file": "src/pip/_internal/operations/install/wheel.py",
+          "symbol": "get_console_script_specs",
+          "lines": [
+            262,
+            334
+          ]
+        }
+      ]
+    },
+    {
+      "id": "index-page-links",
+      "question": "How does pip read a package index page and extract the list of downloadable files from it?",
+      "expected": [
+        {
+          "file": "src/pip/_internal/index/collector.py",
+          "symbol": "parse_links",
+          "lines": [
+            220,
+            246
+          ]
+        }
+      ]
+    },
+    {
+      "id": "env-markers",
+      "question": "How are conditions like `python_version < \"3.10\"` or `sys_platform == \"win32\"` on a dependency evaluated?",
+      "expected": [
+        {
+          "file": "src/pip/_vendor/packaging/markers.py",
+          "symbol": "Marker.evaluate",
+          "lines": [
+            433,
+            479
+          ]
+        }
+      ]
+    }
+  ]
+}

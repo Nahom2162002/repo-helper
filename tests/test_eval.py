@@ -70,26 +70,40 @@ def test_estimate_cost_haiku() -> None:
 
 # --- the question data itself ----------------------------------------------
 
-SPEC = json.loads(QUESTIONS_FILE.read_text())
-SAMPLE_REPO = PROJECT_DIR / SPEC["repo"]["path"]
+QUESTION_FILES = sorted(QUESTIONS_FILE.parent.glob("questions*.json"))
 
 
-def test_questions_are_well_formed() -> None:
-    ids = [q["id"] for q in SPEC["questions"]]
+def load(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_default_question_set_exists() -> None:
+    assert QUESTIONS_FILE in QUESTION_FILES and len(QUESTION_FILES) >= 2
+
+
+@pytest.mark.parametrize("path", QUESTION_FILES, ids=lambda p: p.name)
+def test_questions_are_well_formed(path: Path) -> None:
+    spec = load(path)
+    assert {"url", "ref", "path"} <= spec["repo"].keys()
+    ids = [q["id"] for q in spec["questions"]]
     assert len(ids) == len(set(ids)) and 10 <= len(ids) <= 15
-    for q in SPEC["questions"]:
+    for q in spec["questions"]:
         assert q["expected"], q["id"]
         for e in q["expected"]:
             start, end = e["lines"]
             assert 1 <= start <= end, (q["id"], e)
 
 
-@pytest.mark.skipif(not SAMPLE_REPO.is_dir(), reason="sample repo not cloned (run eval.py once)")
-def test_expected_line_ranges_match_the_source() -> None:
+@pytest.mark.parametrize("path", QUESTION_FILES, ids=lambda p: p.name)
+def test_expected_line_ranges_match_the_source(path: Path) -> None:
     """Each range must start at its symbol's definition, so the line numbers can't silently drift."""
-    for q in SPEC["questions"]:
+    spec = load(path)
+    repo = PROJECT_DIR / spec["repo"]["path"]
+    if not repo.is_dir():
+        pytest.skip(f"{spec['repo']['path']} not cloned (run eval.py --questions {path.name} once)")
+    for q in spec["questions"]:
         for e in q["expected"]:
-            lines = (SAMPLE_REPO / e["file"]).read_text(encoding="utf-8").splitlines()
+            lines = (repo / e["file"]).read_text(encoding="utf-8").splitlines()
             start, end = e["lines"]
             assert end <= len(lines), (q["id"], e)
             name = e["symbol"].split(".")[-1]

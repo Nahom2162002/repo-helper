@@ -38,10 +38,10 @@ jobs:
           path: ~/.cache/chroma/onnx_models
           key: chroma-onnx-all-MiniLM-L6-v2-${{ runner.os }}
 
-      # Lets test_expected_line_ranges_match_the_source check the eval's line numbers
-      # against the real source (it is skipped when the clone is missing).
-      - name: Clone eval sample repo
-        run: python -c "import json, eval; eval.ensure_repo(json.load(open('evals/questions.json'))['repo'])"
+      # Lets test_expected_line_ranges_match_the_source check every question set's line
+      # numbers against the real source (it is skipped when a clone is missing).
+      - name: Clone eval sample repos
+        run: python -c "import glob, json, eval; [eval.ensure_repo(json.load(open(f))['repo']) for f in sorted(glob.glob('evals/questions*.json'))]"
 
       # No API key needed: the agent loop is tested with a fake client.
       - name: Run tests

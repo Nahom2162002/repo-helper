@@ -51,6 +51,7 @@ The `semantic_search(query, k)` tool returns `path:start-end (similarity)` follo
 ```bash
 python eval.py                         # 15 questions x {baseline, semantic}
 python eval.py --repeats 2 --limit 5   # options: --config, --model, --workers
+python eval.py --questions evals/questions_pip.json   # larger repo: pypa/pip
 ```
 
 `evals/questions.json` holds 15 questions about [psf/requests](https://github.com/psf/requests) at tag `v2.32.3`. Each question lists the code that answers it: the file, the symbol, and its exact line range at that tag. A test checks that every range still starts at its symbol's definition. They are worded the way a newcomer would ask, without exact function names. On first run, `eval.py` clones the repo into `evals/sample_repo/` and builds its index. It then runs each question twice: once with the Stage 1 tools (`baseline`), and once with `semantic_search` added (`semantic`).
@@ -84,7 +85,33 @@ Run with `claude-haiku-5-5`, 15 questions × 2 configs × 2 repeats.
 What the results show:
 - **Line ranges fixed accuracy.** `env-proxies` and `error-status` went from failing every run to passing every run.
 - **Cost per question fell about 80%.** Reading only the relevant lines cut the context to about a quarter. Prompt caching then bills nearly all of the remaining input at a tenth of the normal input price.
-- **Semantic search makes no measurable difference on this repo.** Both configs reach 100% and differ by less than half a tool call. requests has about 18 well-named source files, so `search_code` followed by `read_file` at the matching line is enough. Measuring what RAG adds needs a larger repo with less obvious file names.
+- **Semantic search makes no measurable difference on this repo.** Both configs reach 100% and differ by less than half a tool call. requests has about 18 well-named source files, so `search_code` followed by `read_file` at the matching line is enough. Measuring what RAG adds needs a larger repo with less obvious file names. The next section does that.
+
+### Larger repo: pypa/pip
+
+`evals/questions_pip.json` asks 15 questions about [pypa/pip](https://github.com/pypa/pip) at tag `26.2.2`. The repo has 1,045 files: 652 Python files, 250 of them vendored libraries, giving 10,346 index chunks against 884 for requests. That's more than `list_files` can show at once (500 entries), common words return many `search_code` matches, and many file names don't describe what they do. Two answers are inside vendored code (`_vendor/packaging`). The line ranges were generated from the pinned source with Python's `ast` module.
+
+Run with `claude-haiku-5-5`, 15 questions × 2 configs × 2 repeats, about $0.26 in total:
+
+| | Baseline | Semantic: all runs | Semantic: runs that used it (16) | Semantic: runs that didn't (14) |
+|---|---|---|---|---|
+| Read answer accuracy | 100% | 100% | 100% | 100% |
+| Avg tool calls | 11.4 | 10.9 | **9.3** | 12.8 |
+| Median tool calls | 10.5 | – | 8.0 | 10.5 |
+| Avg cost per question | $0.0045 | $0.0040 | **$0.0031** | $0.0050 |
+| Avg seconds | 17.6 | 16.6 | – | – |
+
+What the results show:
+- **Accuracy doesn't separate the configs.** Both still reach 100%. Given enough tool calls, `search_code` → `read_file` finds the answer even in a repo this size. The difference is how fast the agent gets there.
+- **When the model used `semantic_search`, it got there faster:** 18% fewer tool calls and 31% lower cost than baseline. The biggest gains were on questions whose answers sit in unhelpfully named files: `wheel-compat` (15 → 7.5 calls), `best-candidate` (16.5 → 12) and `http-cache` (18.5 → 14).
+- **But the model chose it in only 53% of runs,** so the overall gain shrinks to about 4%. Runs that skipped it behaved like baseline runs.
+- **Memorization check:** none of the 60 runs opened a file as its first action. Every run started with `list_files` or a search, so the model wasn't simply recalling where pip keeps things.
+
+Caveats:
+- **Two repeats is a small sample.** On questions where neither config used `semantic_search`, tool calls still differed by up to ±3.5 between configs, so per-question differences smaller than that are noise.
+- **The used / didn't-use split isn't randomized.** The model decided when to use the tool, and it may have picked it for questions where it helps most.
+
+The natural next experiment is to steer the model to try `semantic_search` first on conceptual questions, through the system prompt or tool description, and check whether the 18% gain holds when it is used every time.
 
 ## MCP server
 

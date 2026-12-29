@@ -15,6 +15,7 @@ Usage:
   python eval.py                      # both configs, all questions
   python eval.py --config semantic    # one config
   python eval.py --limit 3 --repeats 2
+  python eval.py --questions evals/questions_pip.json   # the larger pip question set
 """
 
 from __future__ import annotations
@@ -268,11 +269,15 @@ def print_summary(summaries: dict[str, dict[str, float]]) -> None:
     print(f"\nEstimated total cost: ${total:.3f}")
 
 
-def save(results: list[RunResult], summaries: dict[str, dict[str, float]], model: str) -> Path:
+def save(
+    results: list[RunResult], summaries: dict[str, dict[str, float]], model: str, questions_file: Path
+) -> Path:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}.json"
+    out = RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{questions_file.stem}.json"
     out.write_text(json.dumps(
-        {"model": model, "summary": summaries, "runs": [asdict(r) for r in results]}, indent=2
+        {"model": model, "questions": questions_file.name, "summary": summaries,
+         "runs": [asdict(r) for r in results]},
+        indent=2,
     ))
     return out
 
@@ -283,6 +288,8 @@ def save(results: list[RunResult], summaries: dict[str, dict[str, float]], model
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Evaluate repo-helper retrieval with and without semantic_search.")
+    p.add_argument("--questions", type=Path, default=QUESTIONS_FILE,
+                   help="Question set to run (default: evals/questions.json, about psf/requests).")
     p.add_argument("--config", choices=["both", *CONFIGS], default="both")
     p.add_argument("--model", default=MODEL)
     p.add_argument("--limit", type=int, help="Only run the first N questions.")
@@ -294,7 +301,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     load_env()
     args = parse_args(argv)
-    spec = json.loads(QUESTIONS_FILE.read_text())
+    spec = json.loads(args.questions.read_text())
     questions: list[dict[str, Any]] = spec["questions"][: args.limit]
     configs = list(CONFIGS) if args.config == "both" else [args.config]
 
@@ -311,7 +318,8 @@ def main(argv: list[str] | None = None) -> int:
     summaries = {c: summarize(results, c) for c in configs}
     print_per_question(results, questions, configs)
     print_summary(summaries)
-    print(f"\nSaved to {save(results, summaries, args.model).relative_to(PROJECT_DIR)}")
+    out = save(results, summaries, args.model, args.questions)
+    print(f"\nSaved to {out.resolve().relative_to(PROJECT_DIR)}")
     return 0
 
 
