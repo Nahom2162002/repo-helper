@@ -1,0 +1,85 @@
+{
+  "repo": {
+    "url": "https://github.com/psf/requests.git",
+    "ref": "v2.32.3",
+    "path": "evals/sample_repo"
+  },
+  "scoring": "A question is a hit if ANY file in expected_files was retrieved. Paths are relative to the repo root.",
+  "questions": [
+    {
+      "id": "retries",
+      "question": "How can I make requests automatically retry failed connections, and where is the default retry behaviour set?",
+      "expected_files": ["src/requests/adapters.py"]
+    },
+    {
+      "id": "redirect-auth",
+      "question": "When a request is redirected to a different host, how does the library avoid leaking my credentials to the new host?",
+      "expected_files": ["src/requests/sessions.py"]
+    },
+    {
+      "id": "digest-auth",
+      "question": "How is the challenge-response style of HTTP authentication (with nonces and hashing) implemented?",
+      "expected_files": ["src/requests/auth.py"]
+    },
+    {
+      "id": "header-case",
+      "question": "Why can I look up response headers regardless of upper or lower case? What data structure makes that work?",
+      "expected_files": ["src/requests/structures.py"]
+    },
+    {
+      "id": "encoding-guess",
+      "question": "If a server doesn't say what character set the body uses, how does the library figure out how to decode the text?",
+      "expected_files": ["src/requests/models.py", "src/requests/utils.py"]
+    },
+    {
+      "id": "env-proxies",
+      "question": "How are proxy settings picked up from the environment, and how are hosts excluded from proxying?",
+      "expected_files": ["src/requests/utils.py"]
+    },
+    {
+      "id": "netrc",
+      "question": "Where does the library load saved login credentials from the user's home directory?",
+      "expected_files": ["src/requests/utils.py"]
+    },
+    {
+      "id": "error-status",
+      "question": "What happens when I ask a response to fail loudly on a 404 or 500 status code?",
+      "expected_files": ["src/requests/models.py"]
+    },
+    {
+      "id": "top-level-get",
+      "question": "What does calling the module-level get() function actually do under the hood? Does it reuse connections?",
+      "expected_files": ["src/requests/api.py"]
+    },
+    {
+      "id": "cookie-persistence",
+      "question": "How are cookies sent by a server remembered and sent back on later requests made through the same session?",
+      "expected_files": ["src/requests/cookies.py", "src/requests/sessions.py"]
+    },
+    {
+      "id": "multipart",
+      "question": "How are files encoded when I upload them as part of a form submission?",
+      "expected_files": ["src/requests/models.py"]
+    },
+    {
+      "id": "status-names",
+      "question": "Where do friendly names like 'not_found' or 'teapot' for HTTP status numbers come from?",
+      "expected_files": ["src/requests/status_codes.py"]
+    },
+    {
+      "id": "hooks",
+      "question": "How can I register a callback that runs every time a response comes back, and how are those callbacks invoked?",
+      "expected_files": ["src/requests/hooks.py", "src/requests/sessions.py"]
+    },
+    {
+      "id": "ca-bundle",
+      "question": "Which trusted certificate authorities are used to verify HTTPS servers by default, and where is that decided?",
+      "expected_files": ["src/requests/certs.py", "src/requests/adapters.py", "src/requests/utils.py"]
+    },
+    {
+      "id": "unicode-hostname",
+      "question": "How are URLs with non-English characters in the domain name converted before the request is sent?",
+      "expected_files": ["src/requests/models.py"]
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+# repo-helper
+
+A command-line agent that answers questions about a local codebase. It uses the Anthropic Claude API with tool use, and the agent loop is written by hand, without an agent framework.
+
+```
+$ python main.py --repo ../some-project "Where is the database connection configured?"
+Tool calls (repo: C:\...\some-project):
+  -> search_code(query='database')  [1830 chars]
+  -> read_file(path='app/db.py')  [2411 chars]
+
+2 tool calls, 3 API calls
+
+The connection is created in app/db.py:12 ...
+```
+
+## Setup
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
+pip install -r requirements.txt
+```
+
+Credentials, either one:
+- Run `ant auth login` (browser sign-in to the Claude Console).
+- Put your key in `.env` as `ANTHROPIC_API_KEY=sk-ant-...` (copy `.env.example` if `.env` doesn't exist). `.env` is gitignored, and `main.py` loads it at startup. A key set in your shell overrides the one in `.env`.
+
+## Usage
+
+```bash
+python main.py --repo <path> "your question"
+python main.py --repo <path> --model claude-sonnet-5-5 "your question"
+```
+
+Tool calls are printed to stderr as they happen. The final answer goes to stdout.
+
+### Semantic search (RAG)
+
+```bash
+python main.py --repo <path> --index              # build or rebuild the index
+python main.py --repo <path> "your question"      # semantic_search is now available
+python main.py --repo <path> --no-semantic "..."  # hide it (for comparisons)
+```
+
+`--index` splits every text file into chunks of about 1000 characters, using LangChain's language-aware splitters. It embeds them with Chroma's default local model (all-MiniLM-L6-v2, no API key needed) and stores them in `chroma_data/`, with one collection per repo. The first run downloads the model, about 80 MB. Re-run `--index` after the code changes: each run rebuilds the collection from scratch.
+
+The `semantic_search(query, k)` tool returns `path:start-end (similarity)` followed by a snippet for each match. LangChain is used only for splitting. The agent loop is still the hand-written one in `agent.py`.
+
+## Evaluation
+
+```bash
+python eval.py                         # 15 questions x {baseline, semantic}
+python eval.py --repeats 2 --limit 5   # options: --config, --model, --workers
+```
+
+`evals/questions.json` holds 15 questions about [psf/requests](https://github.com/psf/requests) at tag `v2.32.3`. Each question lists the file or files that contain the answer. They are worded the way a newcomer would ask, without exact function names. On first run, `eval.py` clones the repo into `evals/sample_repo/` and builds its index. It then runs each question twice: once with the Stage 1 tools (`baseline`), and once with `semantic_search` added (`semantic`).
+
+Metrics:
+- **Retrieval accuracy**: an expected file was opened with `read_file`, or showed up in a `search_code` or `semantic_search` result. `list_files` doesn't count, since it lists every path.
+- **Opened accuracy**: the stricter version, where the agent actually opened an expected file.
+- **Averages**: tool calls, API calls, tokens and seconds per question, plus the share of runs that used `semantic_search`.
+
+Results are saved to `evals/results/<timestamp>.json`.
+
+## MCP server
+
+`mcp_server.py` makes the same four tools available to any MCP client, such as Claude Code or Claude Desktop, so that client's own model can explore your repo. The server never calls the Claude API, so it needs no API key. It uses the stdio transport: the client starts it as a subprocess and they talk over stdin/stdout.
+
+```bash
+python mcp_server.py --repo <path>     # or set REPO_HELPER_REPO=<path>
+```
+
+To use `semantic_search`, build the index first with `python main.py --repo <path> --index`. Use absolute paths below, and point at the venv's Python so the dependencies are found.
+
+### Claude Code
+
+```bash
+claude mcp add repo-helper -- "C:/path/to/repo-helper/.venv/Scripts/python.exe" "C:/path/to/repo-helper/mcp_server.py" --repo "C:/path/to/your-project"
+```
+
+Check it with `claude mcp list` or `/mcp` inside Claude Code. Add `--scope project` to save the config to a `.mcp.json` file in the current project, which you can share with your team. macOS/Linux: the venv's Python is `.venv/bin/python`.
+
+### Claude Desktop
+
+Open Settings → Developer → Edit Config. The config file is `%APPDATA%\Claude\claude_desktop_config.json` on Windows and `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS. Add:
+
+```json
+{
+  "mcpServers": {
+    "repo-helper": {
+      "command": "C:/path/to/repo-helper/.venv/Scripts/python.exe",
+      "args": ["C:/path/to/repo-helper/mcp_server.py", "--repo", "C:/path/to/your-project"]
+    }
+  }
+}
+```
+
+Restart Claude Desktop. The tools then appear under the tools (hammer) icon. To serve several repos, add one entry per repo, each with its own name.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `config.py` | Model name, loop limit, output size caps, skipped directories |
+| `tools.py` | `list_files`, `read_file`, `search_code`, their JSON schemas, and `run_tool` dispatch |
+| `eval.py`, `evals/questions.json` | Retrieval eval comparing the tool sets with and without `semantic_search` |
+| `mcp_server.py` | MCP server exposing the four tools over stdio |
+| `indexer.py` | Chunking, building the Chroma index, and the `semantic_search` tool |
+| `agent.py` | The tool-use loop (`run_agent`) |
+| `main.py` | Command-line interface |
+| `tests/` | pytest tests for the tools, plus loop tests that use a fake client |
+
+## Safety and limits
+
+- Paths are resolved and checked against the repo root. Inputs such as `../`, absolute paths and symlinks that leave the repo are refused.
+- The tools never look inside `.git`, `.venv`, `node_modules` and similar folders. Binary files are skipped (a NUL byte in the first 8 KB marks a file as binary).
+- Files that may hold secrets (`.env`, `*.pem`, `id_rsa`, `*secret*` and similar) are never listed, read, searched or indexed, so keys can't end up in a prompt or in the index. `.env.example` stays visible.
+- Output caps: about 20k characters per file, 50 search matches and 500 listed files.
+- Tools return errors as strings, so the model can read the problem and try again.
+- The agent stops after `MAX_ITERATIONS` (15) API calls.
+
+## Tests
+
+```bash
+python -m pytest -q
+```
+
+The tests make no network calls and need no API key.
