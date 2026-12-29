@@ -111,7 +111,33 @@ Caveats:
 - **Two repeats is a small sample.** On questions where neither config used `semantic_search`, tool calls still differed by up to ±3.5 between configs, so per-question differences smaller than that are noise.
 - **The used / didn't-use split isn't randomized.** The model decided when to use the tool, and it may have picked it for questions where it helps most.
 
-The natural next experiment is to steer the model to try `semantic_search` first on conceptual questions, through the system prompt or tool description, and check whether the 18% gain holds when it is used every time.
+### Semantic-first experiment
+
+Does the 18% gain hold when the model always uses `semantic_search`? The `semantic-first` config has the same tools as `semantic` and adds one paragraph to the system prompt (`SEMANTIC_FIRST_PROMPT` in `agent.py`): when a question describes behaviour rather than naming an identifier, start with `semantic_search`. Nothing else changes.
+
+```bash
+python eval.py --questions evals/questions_pip.json --config semantic-first --repeats 2
+```
+
+Pip questions, 2 repeats, compared with the runs above:
+
+| | Baseline | Semantic | Semantic-first |
+|---|---|---|---|
+| Used `semantic_search` | – | 53% | **100%** |
+| Read answer accuracy | 100% | 100% | 100% |
+| Avg tool calls | 11.4 | 10.9 | **10.2** (−11%) |
+| Median tool calls | 10.5 | 8.5 | 9.0 |
+| Trimmed mean tool calls (10% each end) | 11.1 | 10.2 | **9.4** (−15%) |
+| Avg cost per question | $0.0045 | $0.0040 | $0.0040 (−11%) |
+| Avg seconds | 17.6 | 16.6 | 15.5 (−12%) |
+
+What it shows:
+- **The prompt changed behaviour as intended.** `semantic_search` use went from 53% of runs to 100%.
+- **Using it every time gives a real but smaller gain than the 18% suggested:** about 11% fewer tool calls on average, 15% on a trimmed mean. Per question, semantic-first needed more than one call fewer on 7 questions, more than one call more on 2, and about the same on 6.
+- **Much of the earlier 18% was selection.** When the model chose the tool itself, it tended to choose it where it helps most. Forcing it everywhere also costs on some questions. `config-files` went from 6 to 12.5 calls, because its answer is in `configuration.py`, where the file name and `search_code` already point straight to it.
+- **Not statistically proven yet.** Resampling questions (bootstrap), the difference from baseline is −1.2 tool calls per question, with a 95% interval of [−2.9, +0.5]. That interval includes zero, so 2 repeats per question can't rule out noise. 5+ repeats per config would settle it.
+
+Conclusion: on a large repo, semantic search modestly reduces the work needed to find an answer. Guidance on *when* to use it matters: blanket "semantic first" helps on conceptual questions and hurts where a file name already gives the answer away. The default prompt stays unchanged until a larger run shows the gain is real.
 
 ## MCP server
 

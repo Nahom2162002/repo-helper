@@ -18,6 +18,14 @@ says which lines it showed; for long files, read the range around the line numbe
 results gave you instead of the whole file. When you answer, cite file paths with line numbers
 (e.g. src/app.py:42). If the code doesn't answer the question, say so."""
 
+# Experiment (see README, "Semantic-first experiment"): same prompt plus explicit guidance on
+# when to reach for semantic_search. Used by eval.py's "semantic-first" config.
+SEMANTIC_FIRST_PROMPT = SYSTEM_PROMPT + """
+
+When a question describes behaviour rather than naming an exact function, class or string,
+start with semantic_search to find where that behaviour lives, then read_file around the line
+ranges it returns. Use search_code when you already know an exact identifier or string."""
+
 
 @dataclass
 class ToolCall:
@@ -57,6 +65,7 @@ def run_agent(
     *,
     model: str = MODEL,
     tools: list[dict[str, Any]] | None = None,
+    system_prompt: str = SYSTEM_PROMPT,
     max_iterations: int = MAX_ITERATIONS,
     client: anthropic.Anthropic | None = None,
     on_tool_call: Callable[[ToolCall], None] | None = None,
@@ -72,7 +81,7 @@ def run_agent(
         response = client.messages.create(
             model=model,
             max_tokens=MAX_TOKENS,
-            system=SYSTEM_PROMPT,
+            system=system_prompt,
             tools=tools,
             messages=messages,
             # Automatic prompt caching: the API caches everything up to the last block, so

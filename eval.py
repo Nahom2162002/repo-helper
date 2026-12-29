@@ -34,7 +34,7 @@ from typing import Any
 
 import anthropic
 
-from agent import AgentResult, ToolCall, run_agent
+from agent import SEMANTIC_FIRST_PROMPT, SYSTEM_PROMPT, AgentResult, ToolCall, run_agent
 from config import MODEL
 from main import load_env
 from tools import ALL_TOOL_SCHEMAS, BASE_TOOL_SCHEMAS
@@ -43,10 +43,21 @@ PROJECT_DIR = Path(__file__).resolve().parent
 QUESTIONS_FILE = PROJECT_DIR / "evals" / "questions.json"
 RESULTS_DIR = PROJECT_DIR / "evals" / "results"
 
-CONFIGS: dict[str, list[dict[str, Any]]] = {
-    "baseline": BASE_TOOL_SCHEMAS,
-    "semantic": ALL_TOOL_SCHEMAS,
+
+@dataclass(frozen=True)
+class Config:
+    tools: list[dict[str, Any]]
+    system_prompt: str = SYSTEM_PROMPT
+
+
+# Each config changes exactly one thing relative to the one above it.
+CONFIGS: dict[str, Config] = {
+    "baseline": Config(BASE_TOOL_SCHEMAS),                         # Stage 1 tools
+    "semantic": Config(ALL_TOOL_SCHEMAS),                          # + semantic_search
+    "semantic-first": Config(ALL_TOOL_SCHEMAS, SEMANTIC_FIRST_PROMPT),  # + prompt to use it first
 }
+# What --config both means (kept for the original with/without comparison).
+DEFAULT_CONFIGS = ["baseline", "semantic"]
 
 # Tools whose output counts as "retrieving" a file when the file's path appears in it.
 # list_files is excluded: it prints every path, so it would make everything a hit.
@@ -150,7 +161,10 @@ def estimate_cost(model: str, res: AgentResult) -> float | None:
 def run_one(repo: Path, q: dict[str, Any], config: str, model: str, client: anthropic.Anthropic) -> RunResult:
     start = time.perf_counter()
     try:
-        res = run_agent(q["question"], repo, model=model, tools=CONFIGS[config], client=client)
+        cfg = CONFIGS[config]
+        res = run_agent(
+            q["question"], repo, model=model, tools=cfg.tools, system_prompt=cfg.system_prompt, client=client
+        )
     except anthropic.APIError as e:
         return RunResult(q["id"], config, None, seconds=time.perf_counter() - start, error=str(e))
 
@@ -290,7 +304,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Evaluate repo-helper retrieval with and without semantic_search.")
     p.add_argument("--questions", type=Path, default=QUESTIONS_FILE,
                    help="Question set to run (default: evals/questions.json, about psf/requests).")
-    p.add_argument("--config", choices=["both", *CONFIGS], default="both")
+    p.add_argument(
+        "--config", choices=["both", "all", *CONFIGS], default="both",
+        help="both = baseline + semantic (default); all = every config; or one config by name.",
+    )
     p.add_argument("--model", default=MODEL)
     p.add_argument("--limit", type=int, help="Only run the first N questions.")
     p.add_argument("--repeats", type=int, default=1, help="Runs per question per config (results vary run to run).")
@@ -303,10 +320,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     spec = json.loads(args.questions.read_text())
     questions: list[dict[str, Any]] = spec["questions"][: args.limit]
-    configs = list(CONFIGS) if args.config == "both" else [args.config]
+    configs = {"both": DEFAULT_CONFIGS, "all": list(CONFIGS)}.get(args.config, [args.config])
 
     repo = ensure_repo(spec["repo"])
-    if "semantic" in configs:
+    if any(CONFIGS[c].tools is ALL_TOOL_SCHEMAS for c in configs):
         ensure_index(repo)
 
     jobs = [(q, c) for q in questions for c in configs for _ in range(args.repeats)]

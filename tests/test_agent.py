@@ -76,6 +76,20 @@ def test_file_content_starting_with_error_is_not_flagged(tmp_path: Path) -> None
     assert result.tool_calls[0].is_error is False
 
 
+def test_custom_system_prompt_is_sent(tmp_path: Path) -> None:
+    client = FakeClient([SimpleNamespace(stop_reason="end_turn", content=[text("done")])])
+    run_agent("q", tmp_path, client=client, system_prompt="custom")  # type: ignore[arg-type]
+    assert client.requests[0]["system"] == "custom"
+
+
+def test_semantic_first_prompt_extends_default() -> None:
+    from agent import SEMANTIC_FIRST_PROMPT, SYSTEM_PROMPT
+
+    # The experiment changes one thing: extra guidance appended to the unchanged base prompt.
+    assert SEMANTIC_FIRST_PROMPT.startswith(SYSTEM_PROMPT)
+    assert "semantic_search" in SEMANTIC_FIRST_PROMPT[len(SYSTEM_PROMPT):]
+
+
 def test_requests_use_prompt_caching_and_usage_is_summed(tmp_path: Path) -> None:
     def usage(inp: int, write: int, read: int, out: int) -> SimpleNamespace:
         return SimpleNamespace(
