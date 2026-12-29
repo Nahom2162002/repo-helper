@@ -32,7 +32,10 @@ MAX_SNIPPET_CHARS: int = 600
 # matched against the file name, case-insensitive). Keeps API keys out of prompts and the index.
 SECRET_FILE_PATTERNS: tuple[str, ...] = (
     ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
-    ".npmrc", ".pypirc", ".netrc", "credentials*.json", "*secret*",
+    ".npmrc", ".pypirc", ".netrc", "credentials*.json",
+    # "secret" only in data/config files: secrets.yaml, client_secret.json, ...
+    # Source code such as secrets_manager.py stays readable.
+    *(f"*secret*.{ext}" for ext in ("json", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "txt", "properties")),
 )
 # Template files that are safe to show despite matching a pattern above.
 SECRET_FILE_ALLOW: tuple[str, ...] = (".env.example", ".env.sample", ".env.template")

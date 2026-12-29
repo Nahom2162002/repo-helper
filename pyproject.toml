@@ -1,0 +1,13 @@
+[project]
+name = "repo-helper"
+version = "0.1.0"
+description = "A CLI agent that answers questions about a local codebase using Claude tool use, RAG and MCP."
+readme = "README.md"
+requires-python = ">=3.11"  # mcp and langchain-text-splitters need 3.11+
+# Dependencies live in requirements.txt (pip install -r requirements.txt).
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Put the project root on sys.path so tests can `import tools`, `import agent`, ...
+pythonpath = ["."]
+norecursedirs = ["evals", ".venv", "chroma_data"]

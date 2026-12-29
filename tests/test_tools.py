@@ -167,12 +167,19 @@ def test_secret_file_not_searched(repo: Path) -> None:
     assert "sk-hello-secret" not in search_code(repo, "hello")
 
 
-@pytest.mark.parametrize("name", [".env", ".env.local", "server.pem", "id_rsa", "client_secret.json"])
+@pytest.mark.parametrize(
+    "name",
+    [".env", ".env.local", "server.pem", "id_rsa", "client_secret.json", "secrets.yaml",
+     "app-secrets.TOML", "Secret.txt"],
+)
 def test_is_secret_file(name: str) -> None:
     assert tools.is_secret_file(name)
 
 
-@pytest.mark.parametrize("name", ["app.py", ".env.example", "environment.py"])
+@pytest.mark.parametrize(
+    "name",
+    ["app.py", ".env.example", "environment.py", "secrets_manager.py", "secret_santa.js", "test_secrets.py"],
+)
 def test_is_not_secret_file(name: str) -> None:
     assert not tools.is_secret_file(name)
 

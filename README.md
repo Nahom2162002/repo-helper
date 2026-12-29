@@ -117,7 +117,7 @@ Restart Claude Desktop. The tools then appear under the tools (hammer) icon. To 
 
 - Paths are resolved and checked against the repo root. Inputs such as `../`, absolute paths and symlinks that leave the repo are refused.
 - The tools never look inside `.git`, `.venv`, `node_modules` and similar folders. Binary files are skipped (a NUL byte in the first 8 KB marks a file as binary).
-- Files that may hold secrets (`.env`, `*.pem`, `id_rsa`, `*secret*` and similar) are never listed, read, searched or indexed, so keys can't end up in a prompt or in the index. `.env.example` stays visible.
+- Files that may hold secrets are never listed, read, searched or indexed, so keys can't end up in a prompt or in the index. That covers `.env`, `*.pem`, `id_rsa`, and config files with "secret" in the name, such as `secrets.yaml` or `client_secret.json`. Source files such as `secrets_manager.py` and the `.env.example` template stay visible.
 - Output caps: about 20k characters per `read_file` call, 50 search matches and 500 listed files. `read_file` numbers its lines and accepts `start_line` / `end_line`, so any part of a long file can be read. When output is cut off, it says which `start_line` to request next.
 - Tool errors are returned as `ToolError`, a `str` subclass. The agent loop sets the API's `is_error` flag, and the MCP server sets `isError`, from the type instead of guessing from the text.
 - The agent loop uses prompt caching. Each API call resends the whole conversation, and the repeated part is billed at the cheaper cache-read rate.
@@ -130,4 +130,8 @@ Restart Claude Desktop. The tools then appear under the tools (hammer) icon. To 
 python -m pytest -q
 ```
 
-The tests make no network calls and need no API key.
+The tests need no API key: the agent loop is tested with a fake client. The only network access is the one-time download of the embedding model, the first time the indexer tests run. Test settings live in `pyproject.toml`.
+
+One test checks the eval's line ranges against the real requests source. It is skipped until `evals/sample_repo/` exists, so run `python eval.py` once, or clone it as the CI workflow does.
+
+GitHub Actions (`.github/workflows/tests.yml`) runs the suite on every push and pull request, on Ubuntu with Python 3.11 and 3.13 and on Windows with 3.13. It caches the pip packages and the embedding model between runs.
